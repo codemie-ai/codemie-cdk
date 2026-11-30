@@ -1321,7 +1321,6 @@ assistants:
 - Omitting the key on deploy keeps the value currently set on the platform; an explicit `[]` re-enables all default tools.
 - Backup writes the key only when the list is non-empty.
 - Names are not validated client-side.
-- The field is declared locally; raise the `codemie-sdk` version floor once a release ships `disabled_context_tools`.
 
 ### Toolkits for Assistants
 

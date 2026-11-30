@@ -446,3 +446,16 @@ def test_non_sensitive_variable_accepts_mask_text():
         )
     )
     assert spec.prompt_variables[0].default_value == "********"
+
+
+def test_from_entity_copies_disabled_context_tools():
+    request = AssistantCreateRequest(
+        **_assistant_kwargs(disabled_context_tools=["search_kb"])
+    )
+    spec = AssistantSpec.from_entity(request)
+    assert spec.disabled_context_tools == ["search_kb"]
+    assert AssistantSpec.model_validate(spec.model_dump()) == spec
+
+
+def test_disabled_context_tools_defaults_to_none():
+    assert AssistantSpec(**_assistant_kwargs()).disabled_context_tools is None
