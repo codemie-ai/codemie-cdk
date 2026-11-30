@@ -73,7 +73,7 @@ from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowUpdateReq
 from pydantic import BaseModel, ValidationError
 
 from ..envelope import Document, DocumentKind
-from .errors import ApplyError, DeclinedCreateError
+from .errors import _DETAIL_LIMIT, ApplyError, DeclinedCreateError
 
 logger = logging.getLogger(__name__)
 
@@ -380,7 +380,7 @@ def _reject_unsaved_assistant(response: Any, document: Document) -> None:
         return
     message = getattr(getattr(response, "validation", None), "message", None)
     if message:
-        reason = str(message)
+        reason = str(message)[:_DETAIL_LIMIT]
     elif not _extract_id(response):
         reason = "the platform returned no assistant id"
     else:

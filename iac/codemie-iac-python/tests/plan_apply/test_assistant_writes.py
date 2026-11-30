@@ -73,6 +73,14 @@ def test_create_without_id_or_validation_is_failed():
     assert "the platform returned no assistant id" in raised.value.reason
 
 
+def test_create_without_id_caps_a_long_platform_message():
+    validation = SimpleNamespace(message="x" * 5000)
+    client = FakeClient(assistants=FakeAssistants(create=_no_id(validation)))
+    with pytest.raises(ApplyError) as raised:
+        _planner(client).apply(_assistant(), None, TARGET)
+    assert len(raised.value.reason) <= 500
+
+
 def test_create_with_id_and_no_validation_is_created():
     result = _planner(FakeClient()).apply(_assistant(), None, TARGET)
     assert result.id == "asst-1"
