@@ -191,6 +191,20 @@ class PlatformRejectionError(ApplyError):
         )
 
 
+class DeclinedCreateError(PlatformRejectionError):
+    """The platform answered a create with success but saved nothing.
+
+    There is no SDK error to wrap, so the parent constructor is skipped.
+    """
+
+    def __init__(
+        self, error_type: str, entity_kind: str, entity_name: str, reason: str
+    ):
+        ApplyError.__init__(self, error_type, entity_kind, entity_name, reason)
+        self.status_code = None
+        self.structured_errors = None
+
+
 _DETAIL_LIMIT = 500
 
 

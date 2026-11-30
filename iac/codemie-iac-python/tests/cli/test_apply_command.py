@@ -348,3 +348,37 @@ def test_bulk_existing_category_json_has_skipped_and_status(tmp_path):
     data = json.loads(text)
     assert status == 0 and data["exit_code"] == 0 and "status" in data
     assert data["skipped"][0]["differing_fields"] == ["description"]
+
+
+class _DeclinedAssistants(FakeAssistants):
+    def create(self, request):
+        self._call("create", request)
+        return SimpleNamespace(
+            message="ok",
+            assistant_id=None,
+            validation=SimpleNamespace(
+                has_missing_integrations=True,
+                missing_by_credential_type=[],
+                message=f"not saved {SECRET}",
+            ),
+        )
+
+
+def test_single_declined_create_gives_two(tmp_path):
+    client = FakeClient(assistants=_DeclinedAssistants())
+    status, text = _run(_write(tmp_path / "a.yaml", _assistant()), client=client)
+    assert status == ExitStatus.APPLY_FAILED == 2
+    assert "not saved" in text
+
+
+def test_bulk_declined_create_gives_two_and_scrubs_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEAK_VAR", SECRET)
+    _write(tmp_path / "a.yaml", _secret_integration())
+    _write(tmp_path / "b.yaml", _named_assistant("b"))
+    client = FakeClient(
+        integrations=FakeIntegrations(), assistants=_DeclinedAssistants()
+    )
+    status, text = _run(tmp_path, client=client)
+    assert status == ExitStatus.APPLY_FAILED
+    assert "not saved" in text
+    assert SECRET not in text

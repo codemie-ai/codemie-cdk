@@ -15,11 +15,13 @@
 
 """An assistant the platform declines is a failure."""
 
+from types import SimpleNamespace
+
 import pytest
 from codemie_iac.plan_apply.bulk_create import (
     BulkCreator,
 )
-from codemie_iac.plan_apply.errors import ApplyError
+from codemie_iac.plan_apply.errors import ApplyError, PlatformRejectionError
 from .fakes import (
     FakeAssistants,
     FakeClient,
@@ -35,11 +37,13 @@ from .helpers import (
 
 
 def test_bulk_create_reports_a_declined_assistant_as_failed():
-    client = FakeClient(assistants=FakeAssistants(create=_declined()))
+    client = FakeClient(
+        assistants=FakeAssistants(create=_declined("Jira is not connected"))
+    )
     report = BulkCreator(client).create_all([_assistant()], TARGET)
     assert report.created == []
     assert report.failed.error_type == "integration_missing"
-    assert "Jira" in report.failed.reason
+    assert "Jira is not connected" in report.failed.reason
 
 
 def test_single_create_and_update_raise_for_a_declined_assistant():
@@ -55,3 +59,61 @@ def test_single_create_and_update_raise_for_a_declined_assistant():
     with pytest.raises(ApplyError) as updated:
         _planner(client).apply(_assistant(), "asst-1", TARGET)
     assert created.value.error_type == updated.value.error_type == "integration_missing"
+
+
+def _no_id(validation=None):
+    return SimpleNamespace(message="ok", assistant_id=None, validation=validation)
+
+
+def test_create_without_id_or_validation_is_failed():
+    client = FakeClient(assistants=FakeAssistants(create=_no_id()))
+    with pytest.raises(ApplyError) as raised:
+        _planner(client).apply(_assistant(), None, TARGET)
+    assert raised.value.error_type == "integration_missing"
+    assert "the platform returned no assistant id" in raised.value.reason
+
+
+def test_create_with_id_and_no_validation_is_created():
+    result = _planner(FakeClient()).apply(_assistant(), None, TARGET)
+    assert result.id == "asst-1"
+
+
+@pytest.mark.parametrize("assistant_id", [None, "asst-9"])
+def test_create_with_missing_integrations_is_failed_with_id_or_not(assistant_id):
+    response = _declined("Jira is not connected")
+    response.assistant_id = assistant_id
+    client = FakeClient(assistants=FakeAssistants(create=response))
+    with pytest.raises(ApplyError) as raised:
+        _planner(client).apply(_assistant(), None, TARGET)
+    assert raised.value.error_type == "integration_missing"
+    assert "Jira is not connected" in raised.value.reason
+
+
+def test_update_without_id_or_validation_is_not_failed():
+    client = FakeClient(
+        assistants=FakeAssistants(
+            update=_no_id(), get=_live_assistant(system_prompt="x")
+        )
+    )
+    _planner(client).apply(_assistant(), "asst-1", TARGET)
+    assert len(client.assistants.calls_to("update")) == 1
+
+
+def test_declined_update_stays_a_plain_apply_error():
+    client = FakeClient(
+        assistants=FakeAssistants(
+            update=_declined(), get=_live_assistant(system_prompt="x")
+        )
+    )
+    with pytest.raises(ApplyError) as raised:
+        _planner(client).apply(_assistant(), "asst-1", TARGET)
+    assert not isinstance(raised.value, PlatformRejectionError)
+    assert "Jira" in raised.value.reason
+
+
+def test_bulk_stops_at_a_declined_create():
+    client = FakeClient(assistants=FakeAssistants(create=_declined("not saved: X")))
+    report = BulkCreator(client).create_all([_assistant("a"), _assistant("b")], TARGET)
+    assert report.created == []
+    assert "not saved: X" in report.failed.reason
+    assert len(client.assistants.calls_to("create")) == 1

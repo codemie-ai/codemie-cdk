@@ -393,14 +393,15 @@ def _real_assistant(**over):
     return Assistant.model_validate({**raw, **over})
 
 
-def _declined():
+def _declined(message=None):
     missing = SimpleNamespace(credential_type="Jira")
+    validation = SimpleNamespace(
+        has_missing_integrations=True, missing_by_credential_type=[missing]
+    )
+    if message is not None:
+        validation.message = message
     return SimpleNamespace(
-        message="not saved",
-        assistant_id=None,
-        validation=SimpleNamespace(
-            has_missing_integrations=True, missing_by_credential_type=[missing]
-        ),
+        message="not saved", assistant_id=None, validation=validation
     )
 
 

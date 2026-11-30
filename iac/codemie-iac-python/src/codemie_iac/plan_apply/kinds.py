@@ -73,7 +73,7 @@ from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowUpdateReq
 from pydantic import BaseModel, ValidationError
 
 from ..envelope import Document, DocumentKind
-from .errors import ApplyError
+from .errors import ApplyError, DeclinedCreateError
 
 logger = logging.getLogger(__name__)
 
@@ -335,12 +335,15 @@ def _no_request_body_log() -> Iterator[None]:
         logger.setLevel(level)
 
 
-def _reject_declined_assistant(response: Any, document: Document) -> None:
-    """The platform answers HTTP 200 with the validation result and saves
-    nothing when a tool has no usable integration."""
+def _missing_integrations(response: Any) -> bool:
     validation = getattr(response, "validation", None)
-    if validation is None or not getattr(validation, "has_missing_integrations", True):
-        return
+    return validation is not None and bool(
+        getattr(validation, "has_missing_integrations", True)
+    )
+
+
+def _credential_types_reason(response: Any) -> str:
+    validation = getattr(response, "validation", None)
     types = sorted(
         {
             str(getattr(m, "credential_type", ""))
@@ -348,14 +351,42 @@ def _reject_declined_assistant(response: Any, document: Document) -> None:
         }
         - {""}
     )
+    return (
+        "the platform did not save the assistant: some tools have no "
+        "integration it can use"
+        + (f" (credential types: {', '.join(types)})" if types else "")
+        + "; pin an integration on them or create it first"
+    )
+
+
+def _reject_declined_assistant(response: Any, document: Document) -> None:
+    """The platform answers HTTP 200 with the validation result and saves
+    nothing when a tool has no usable integration."""
+    if not _missing_integrations(response):
+        return
     raise ApplyError(
         "integration_missing",
         document.meta.kind.value,
         document.meta.name,
-        "the platform did not save the assistant: some tools have no "
-        "integration it can use"
-        + (f" (credential types: {', '.join(types)})" if types else "")
-        + "; pin an integration on them or create it first",
+        _credential_types_reason(response),
+    )
+
+
+def _reject_unsaved_assistant(response: Any, document: Document) -> None:
+    """A create the platform answered without saving: no id, or missing
+    integrations. Reported with the platform's own reason."""
+    missing = _missing_integrations(response)
+    if _extract_id(response) and not missing:
+        return
+    message = getattr(getattr(response, "validation", None), "message", None)
+    if message:
+        reason = str(message)
+    elif not _extract_id(response):
+        reason = "the platform returned no assistant id"
+    else:
+        reason = _credential_types_reason(response)
+    raise DeclinedCreateError(
+        "integration_missing", document.meta.kind.value, document.meta.name, reason
     )
 
 
@@ -375,18 +406,24 @@ def _make_adapter(
     find_id: Callable[[Any, Document], str | None] | None = None,
     adjust_update: Callable[[dict, frozenset[str] | None], dict] | None = None,
     check_response: Callable[[Any, Document], None] | None = None,
+    check_create: Callable[[Any, Document], None] | None = None,
 ) -> KindAdapter:
-    def send(method, document, *args):
+    def send(method, document, *args, check=check_response):
         with _no_request_body_log():
             response = method(*args)
-        if check_response is not None:
-            check_response(response, document)
+        if check is not None:
+            check(response, document)
         return response
 
     def create(client, document, resolved):
         request = _build(create_cls, body(document, resolved), document)
         method = getattr(getattr(client, service), create_method)
-        return send(method, document, request)
+        return send(
+            method,
+            document,
+            request,
+            check=check_create if check_create is not None else check_response,
+        )
 
     def get(client, document, entity_id):
         return getattr(getattr(client, service), get_method)(entity_id)
@@ -772,6 +809,7 @@ ADAPTERS: dict[DocumentKind, KindAdapter] = {
         create_cls=AssistantCreateRequest,
         update_cls=AssistantUpdateRequest,
         check_response=_reject_declined_assistant,
+        check_create=_reject_unsaved_assistant,
         update_body=_assistant_update_body,
     ),
     DocumentKind.SKILL: _make_adapter(

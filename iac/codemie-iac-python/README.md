@@ -563,10 +563,12 @@ client); the rest of the library stays offline. Ground rules:
   written on create and never reported as a difference. Changing the
   document of a Google datasource is refused (`unsupported_datasource_change`),
   as its route cannot take a new one.
-- **An assistant the platform declines is a failure.** When a tool has no
-  integration the platform can use, it answers HTTP 200 with a validation
-  result and saves nothing; that is reported as `integration_missing`, in
-  bulk create (nothing is recorded as created) and in single apply.
+- **An assistant the platform declines is a failure.** The platform can
+  answer HTTP 200 and save nothing. A create answered without an assistant id,
+  or with missing integrations, is reported as `integration_missing` with the
+  platform's validation message (or "the platform returned no assistant id"),
+  exit status 2, in bulk create (nothing is recorded as created) and in single
+  apply. An update keeps the missing-integrations check.
 - **Skill categories are values.** They are the platform's fixed list, sent as
   written and checked before the first write; assistant categories still
   reference Category documents by name.
