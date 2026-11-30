@@ -39,6 +39,11 @@ def _add_plan(sub: argparse.ArgumentParser) -> None:
 def _add_apply(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("path", type=Path, help="document file or directory")
     sub.add_argument("--id", dest="entity_id", default=None, help="entity id")
+    sub.add_argument(
+        "--update-credentials",
+        action="store_true",
+        help="rewrite one existing entity with credentials resolved from env",
+    )
 
 
 def _add_export(sub: argparse.ArgumentParser) -> None:
@@ -64,7 +69,9 @@ def _run_plan(args: argparse.Namespace, **context: Any) -> ExitStatus:
 
 
 def _run_apply(args: argparse.Namespace, **context: Any) -> ExitStatus:
-    return apply_command(args.path, args.entity_id, **context)
+    return apply_command(
+        args.path, args.entity_id, update_credentials=args.update_credentials, **context
+    )
 
 
 def _run_export(args: argparse.Namespace, **context: Any) -> ExitStatus:
@@ -114,12 +121,22 @@ def _fail(exc: Exception, args: argparse.Namespace, status: ExitStatus) -> ExitS
     return status
 
 
+def _check_apply_usage(args: argparse.Namespace) -> None:
+    if args.update_credentials and (not args.entity_id or args.path.is_dir()):
+        raise ConfigError(
+            "--update-credentials updates one existing entity: "
+            "pass a single file with --id"
+        )
+    if args.entity_id and args.path.is_dir():
+        raise ConfigError("--id cannot be combined with a directory")
+
+
 def _check_usage(args: argparse.Namespace) -> None:
     """Reject bad argument combinations before any network call is made."""
     if args.command == "plan" and not args.entity_id:
         raise ConfigError("plan requires --id of the entity to compare against")
-    if args.command == "apply" and args.entity_id and args.path.is_dir():
-        raise ConfigError("--id cannot be combined with a directory")
+    if args.command == "apply":
+        _check_apply_usage(args)
 
 
 def _print_warnings(warnings: Sequence[str]) -> None:

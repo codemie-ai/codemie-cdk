@@ -72,10 +72,11 @@ def _apply_file(
     client: Any,
     out: TextIO,
     credentials: EnvCredentialResolver,
+    update_credentials: bool = False,
 ) -> ExitStatus:
     document = single_document(read_bundle(path))
     result = SingleEntityPlanner(client, credentials=credentials).apply(
-        document, entity_id, project
+        document, entity_id, project, update_credentials=update_credentials
     )
     out.write(
         render_apply_result(
@@ -97,15 +98,28 @@ def apply_command(
     client: Any,
     out: TextIO,
     environ: Mapping[str, str] | None = None,
+    update_credentials: bool = False,
 ) -> ExitStatus:
     """Apply a file (create/update one entity) or a directory (bulk create).
 
     ``environ`` is what ``env:NAME`` credential references read (default: the process environment).
     """
     credentials = EnvCredentialResolver(environ)
-    handler = _apply_directory if path.is_dir() else _apply_file
     try:
-        return handler(path, entity_id, json_output, project, client, out, credentials)
+        if path.is_dir():
+            return _apply_directory(
+                path, entity_id, json_output, project, client, out, credentials
+            )
+        return _apply_file(
+            path,
+            entity_id,
+            json_output,
+            project,
+            client,
+            out,
+            credentials,
+            update_credentials,
+        )
     except Exception as exc:  # noqa: BLE001 - unmapped errors become APPLY_FAILED
         status = exit_status_for(exc, default=ExitStatus.APPLY_FAILED)
         out.write(

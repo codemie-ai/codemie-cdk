@@ -79,6 +79,23 @@ def _field_error_lines(errors: Any, indent: str = "  ") -> list[str]:
     return [f"{indent}- {e.field}: {e.message}" for e in errors or []]
 
 
+CREDENTIALS_HINT = "credentials are not compared; use --update-credentials to rotate"
+
+
+def _plan_warning_lines(plan: Plan) -> list[str]:
+    """``cannot_compare`` warnings; credential findings become one hint, shown
+    only when the plan has no difference (the apply writes them then anyway)."""
+    hint_only = plan.is_empty
+    lines = [
+        f"warning: cannot compare {c.field}: {c.reason}"
+        for c in plan.cannot_compare
+        if not (hint_only and c.credential)
+    ]
+    if hint_only and any(c.credential for c in plan.cannot_compare):
+        lines.append(CREDENTIALS_HINT)
+    return lines
+
+
 def render_plan(
     plan: Plan,
     *,
@@ -94,9 +111,7 @@ def render_plan(
         lines.append(f"  {d.field}")
         lines.append(f"    document: {_val(d.document_value)}")
         lines.append(f"    live:     {_val(d.live_value)}")
-    lines += [
-        f"warning: cannot compare {c.field}: {c.reason}" for c in plan.cannot_compare
-    ]
+    lines += _plan_warning_lines(plan)
     return _emit_text(lines, secrets)
 
 
@@ -131,6 +146,7 @@ def render_apply_result(
         return _emit_json(result.model_dump(mode="json"), status, secrets)
     lines = [_apply_headline(result)]
     lines += _differs_line(result.differing_fields, "")
+    lines += [CREDENTIALS_HINT] if result.credentials_not_compared else []
     lines += [f"warning: could not compare {f}" for f in result.uncomparable]
     return _emit_text(lines, secrets)
 

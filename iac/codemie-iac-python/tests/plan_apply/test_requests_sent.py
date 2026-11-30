@@ -190,7 +190,7 @@ def test_unchanged_sensitive_variable_writes_nothing_unless_forced():
     )
     client, skipped = _apply_to(live, _sensitive_only_doc())
     assert client.assistants.calls_to("update") == []
-    assert "prompt_variables" in skipped.uncomparable
+    assert skipped.credentials_not_compared is True
     client, _ = _apply_to(live, _sensitive_only_doc(), force=True)
     request = client.assistants.calls_to("update")[0].args[1]
     assert _sent_variables(request) == {"api_key": SECRET}

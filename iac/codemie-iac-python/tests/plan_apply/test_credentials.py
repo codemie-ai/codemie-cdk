@@ -364,3 +364,82 @@ def test_sensitive_variable_with_unnameable_key_error_names_assistant_and_key():
     variable = PromptVariable(key="ключ", default_value="x", is_sensitive=True)
     with pytest.raises(ValueError, match=r"ключ.*Bot.*rename"):
         PromptVariableSpec.from_entity(variable, assistant_name="Bot")
+
+
+def _credential_docs():
+    from codemie_sdk.builders.workflow.definition import (
+        WorkflowAssistant,
+        WorkflowDefinition,
+    )
+    from codemie_sdk.models.workflow import WorkflowMode
+
+    from codemie_iac.specs.workflow import WorkflowSpec
+
+    from .helpers import _assistant, _integration, _mcp_assistant
+
+    sensitive = _assistant(
+        prompt_variables=[{"key": "k", "default_value": "env:PV", "is_sensitive": True}]
+    )
+    server = {"name": "srv", "config": {"command": "npx", "env": {"T": "env:WF"}}}
+    agent = WorkflowAssistant(
+        id="a1", name="agent", model="gpt", system_prompt="p", mcp_servers=[server]
+    )
+    workflow = Document(
+        version="v1",
+        meta=DocumentMeta(kind=DocumentKind.WORKFLOW, name="wf"),
+        spec=WorkflowSpec(
+            workflow=WorkflowDefinition(
+                name="wf",
+                description="d",
+                mode=WorkflowMode.SEQUENTIAL,
+                assistants={"a1": agent},
+            )
+        ),
+    )
+    return {
+        "credential_values": _integration(ref="env:A"),
+        "mcp_servers": _mcp_assistant(
+            MCPServerConfigSpec(command="npx", env={"T": "env:M"})
+        ),
+        "yaml_config": workflow,
+        "access_token": _ds_doc(
+            "knowledge_base_sharepoint",
+            site_url="https://x.sharepoint.com",
+            access_token="env:TOK",
+        ),
+        "prompt_variables": sensitive,
+    }
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "credential_values",
+        "mcp_servers",
+        "yaml_config",
+        "access_token",
+        "prompt_variables",
+    ],
+)
+def test_credential_findings_carry_the_credential_marker(field):
+    doc = _credential_docs()[field]
+    findings = _credential_findings(doc, EnvCredentialResolver({}))
+    assert field in [f.field for f in findings]
+    assert all(f.credential is True for f in findings)
+
+
+def test_settings_finding_carries_the_credential_marker():
+    findings = _settings_findings(
+        _provider(api_key="env:ACME_KEY"),
+        {"settings": {"api_key": "***"}},
+        EnvCredentialResolver({}),
+    )
+    assert [f.credential for f in findings] == [True]
+
+
+def test_non_credential_cannot_compare_has_no_marker_and_is_not_serialized():
+    from codemie_iac.plan_apply.single_apply import CannotCompare
+
+    finding = CannotCompare(field="f", reason="r")
+    assert finding.credential is False
+    assert "credential" not in finding.model_dump()

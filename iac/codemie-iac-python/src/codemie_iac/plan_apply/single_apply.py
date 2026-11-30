@@ -49,7 +49,10 @@ Comparison rules:
   ``CannotCompare``, never skipped.
 - ``Plan.is_empty`` depends on differences only: a ``CannotCompare`` field
   is unknowable, not a change, so it does not force a write. ``apply`` lists
-  such fields in ``ApplyResult.uncomparable`` and ``force=True`` writes anyway.
+  such fields in ``ApplyResult.uncomparable`` (credential fields set
+``ApplyResult.credentials_not_compared`` instead); ``update_credentials=True``
+rewrites the entity with credentials resolved from the environment, and
+``force=True`` writes anyway.
 """
 
 import copy
@@ -58,7 +61,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    model_validator,
+)
 
 from ..credentials import CredentialRef, is_mask
 from ..envelope import Document, DocumentKind
@@ -166,6 +175,9 @@ class CannotCompare(BaseModel):
 
     field: str
     reason: str
+    #: True for a credential reference whose live value is masked; internal
+    #: marker, never part of the plan JSON.
+    credential: bool = Field(default=False, exclude=True)
 
 
 class Plan(BaseModel):
@@ -263,7 +275,7 @@ def _credential_finding(
         reason = "credential reference; live value is masked and cannot be compared"
     else:
         reason = f"{_UNRESOLVABLE}; live value is masked and cannot be compared"
-    return CannotCompare(field=field, reason=reason)
+    return CannotCompare(field=field, reason=reason, credential=True)
 
 
 def _prompt_variable_finding(
@@ -669,12 +681,40 @@ class ApplyResult(BaseModel):
     skipped: bool = False
     #: Names of the fields that differ from the reused entity; never values.
     differing_fields: list[str] = []
+    #: True when credential references were left unwritten because their live
+    #: values are masked; ``update_credentials`` rotates them.
+    credentials_not_compared: bool = False
 
     @model_validator(mode="after")
     def _skipped_writes_nothing(self) -> "ApplyResult":
         if self.skipped and (self.created or self.changed):
             raise ValueError("a skipped result is neither created nor changed")
         return self
+
+
+class NothingToUpdateError(ApplyError):
+    """``update_credentials`` was asked for a document with no credential refs."""
+
+
+def _require_credential_finding(document: Document, plan: Plan) -> None:
+    if not any(c.credential for c in plan.cannot_compare):
+        raise NothingToUpdateError(
+            "nothing_to_update",
+            document.meta.kind.value,
+            document.meta.name,
+            "nothing to update: the document has no credential references",
+        )
+
+
+def _unwritten_result(entity_id: str, plan: Plan) -> ApplyResult:
+    """The result of an empty-plan update that sent no write."""
+    return ApplyResult(
+        id=entity_id,
+        created=False,
+        changed=False,
+        uncomparable=[c.field for c in plan.cannot_compare if not c.credential],
+        credentials_not_compared=any(c.credential for c in plan.cannot_compare),
+    )
 
 
 class SingleEntityPlanner:
@@ -729,14 +769,19 @@ class SingleEntityPlanner:
         entity_id: str | None,
         target: str,
         force: bool = False,
+        update_credentials: bool = False,
     ) -> ApplyResult:
         """Create (no ``entity_id``) or update the entity; never deletes.
 
         References and credential refs are checked before anything is written
         (references are looked up live, which is a read). An update with an empty plan sends no write, unless ``force``
-        is set; fields the plan could not compare (a rotated secret, a masked
-        value) are then not known to be unchanged, so they are listed in
-        ``ApplyResult.uncomparable``. ``force`` writes the full document.
+        is set; fields the plan could not compare (a masked value) are then not
+        known to be unchanged, so they are listed in ``ApplyResult.uncomparable``
+        (credential references set ``credentials_not_compared`` instead).
+        ``force`` writes the full document, any kind, with no guard.
+        ``update_credentials`` rotates credentials: it writes the full document
+        with values resolved from the environment, and raises when the
+        document holds no credential reference.
         """
         document = with_default_project(document, target)
         guard_supported(document)
@@ -757,13 +802,10 @@ class SingleEntityPlanner:
             )
         if entity_id is not None:
             plan = self._plan(document, entity_id, target, ctx)
-            if plan.is_empty and not force:
-                return ApplyResult(
-                    id=entity_id,
-                    created=False,
-                    changed=False,
-                    uncomparable=[c.field for c in plan.cannot_compare],
-                )
+            if update_credentials:
+                _require_credential_finding(document, plan)
+            if plan.is_empty and not (force or update_credentials):
+                return _unwritten_result(entity_id, plan)
             changed = frozenset(d.field for d in plan.differences) | frozenset(
                 c.field for c in plan.cannot_compare
             )

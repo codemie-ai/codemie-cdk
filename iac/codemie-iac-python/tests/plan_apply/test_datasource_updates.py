@@ -93,7 +93,8 @@ def test_apply_reports_uncomparable_fields_it_did_not_write():
     doc = _integration(ref="env:JIRA_TOKEN")
     result = _planner(client).apply(doc, "int-1", TARGET)
     assert result.created is False
-    assert result.uncomparable == ["credential_values"]
+    assert result.uncomparable == []
+    assert result.credentials_not_compared is True
     assert client.integrations.calls_to("update") == []
 
 

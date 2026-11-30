@@ -546,10 +546,16 @@ client); the rest of the library stays offline. Ground rules:
   unresolvable `CannotCompare`). Masked live values are reported as
   `CannotCompare`, never as a difference, and no secret value appears in any
   result.
-- **An empty plan sends no write.** Fields that cannot be compared (a rotated
-  secret, a masked value) do not make a plan non-empty; `apply` lists them in
-  `ApplyResult.uncomparable`. Pass `force=True` to write the full document
-  anyway, e.g. to rotate a secret.
+- **An empty plan sends no write.** Fields that cannot be compared (a masked
+  value) do not make a plan non-empty; `apply` lists them in
+  `ApplyResult.uncomparable`. Credential references are reported separately
+  (`ApplyResult.credentials_not_compared`, and the hint `credentials are not
+  compared; use --update-credentials to rotate`). To rotate credentials, pass
+  `update_credentials=True` (CLI: `--update-credentials`): it rewrites the
+  entity with values resolved from the environment, and fails with
+  `nothing_to_update` when the document has no credential reference. `force=True`
+  is a library-only override that writes the full document of any kind, with
+  no such check.
 - **A field the document leaves unset is not compared.** The platform may fill
   it (an assistant's slug, a datasource's default timezone) and a write never
   sends it. To clear a value, author it empty (`""`, `[]`). The one exception is
@@ -567,7 +573,7 @@ client); the rest of the library stays offline. Ground rules:
   keep the old index otherwise. A Git FAQ update without a source change
   leaves its source fields out, as the backend rejects them without a full
   reindex. `force=True` re-sends the document but follows the same rule: a
-  forced write that only pushes a rotated secret reindexes nothing.
+  forced write (or `--update-credentials`) that only pushes a rotated secret reindexes nothing.
 - **Fields an update cannot change are not compared.** The create-only
   settings (Confluence `include_*` and `keep_*` flags, a code datasource's
   `index_type` and `summarization_model`, a Git FAQ `embedding_model`) and the
@@ -709,7 +715,7 @@ src/codemie_iac/
 codemie-iac [-c/--config codemie.yaml] init [--force]
 codemie-iac [-c/--config codemie.yaml] [--env-file PATH] plan <file> --id <id> [--json]
 codemie-iac [-c/--config codemie.yaml] [--env-file PATH] export <kind> (--id ID | --alias NAME) [--out PATH]
-codemie-iac [-c/--config codemie.yaml] [--env-file PATH] apply <path> [--id <id>] [--json]
+codemie-iac [-c/--config codemie.yaml] [--env-file PATH] apply <path> [--id <id>] [--update-credentials] [--json]
 ```
 
 Global flags `-c/--config` and `--env-file` go BEFORE the
@@ -724,6 +730,14 @@ rename them.
 The `project` of a document (`project_name` for integrations and datasources)
 is optional and defaults to the target project. A different explicit value is
 refused with `project_mismatch`.
+
+**`apply --update-credentials`** rewrites one existing entity with credentials
+resolved from the environment, even when the plan is empty (a masked live value
+cannot be compared, so `apply` does not rotate it on its own; an empty plan
+prints `credentials are not compared; use --update-credentials to rotate`). It
+needs a single file and `--id`; a directory or a missing `--id` exits 4, and a
+document with no credential reference fails with `nothing to update`. The
+resolved values never appear in the output.
 
 **`export`** writes one live entity as a YAML document (the same format `plan`
 and `apply` read) to stdout, or to the `--out` file. `<kind>` is one of
