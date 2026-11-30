@@ -202,3 +202,24 @@ def test_force_still_writes_any_kind_without_the_guard():
     )
     _planner(client).apply(_assistant(), "asst-1", TARGET, force=True)
     assert len(_writes(client.assistants)) == 1
+
+
+def test_force_with_update_credentials_skips_the_credential_guard():
+    client = FakeClient(
+        assistants=FakeAssistants(
+            get=SimpleNamespace(
+                id="asst-1",
+                name="asst",
+                description="d",
+                system_prompt="p",
+                project=TARGET,
+                llm_model_type="gpt",
+                shared=True,
+                categories=[],
+            )
+        )
+    )
+    _planner(client).apply(
+        _assistant(), "asst-1", TARGET, force=True, update_credentials=True
+    )
+    assert len(_writes(client.assistants)) == 1

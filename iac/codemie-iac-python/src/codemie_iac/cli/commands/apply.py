@@ -107,6 +107,8 @@ def apply_command(
     credentials = EnvCredentialResolver(environ)
     try:
         if path.is_dir():
+            if update_credentials:
+                raise ConfigError("--update-credentials needs a single file with --id")
             return _apply_directory(
                 path, entity_id, json_output, project, client, out, credentials
             )

@@ -141,3 +141,20 @@ def test_flag_needs_a_single_file_and_id_before_any_client(monkeypatch, argv, ca
         "--update-credentials updates one existing entity: pass a single file "
         "with --id" in capsys.readouterr().out
     )
+
+
+def test_library_call_with_a_directory_rejects_the_flag(tmp_path):
+    client = FakeClient(assistants=FakeAssistants(get=_live()))
+    out = io.StringIO()
+    status = apply_command(
+        tmp_path,
+        "asst-1",
+        json_output=False,
+        project="proj",
+        client=client,
+        out=out,
+        environ={},
+        update_credentials=True,
+    )
+    assert status == ExitStatus.CONFIG_ERROR
+    assert "--update-credentials needs a single file with --id" in out.getvalue()

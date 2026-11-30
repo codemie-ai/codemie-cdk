@@ -802,7 +802,7 @@ class SingleEntityPlanner:
             )
         if entity_id is not None:
             plan = self._plan(document, entity_id, target, ctx)
-            if update_credentials:
+            if update_credentials and not force:
                 _require_credential_finding(document, plan)
             if plan.is_empty and not (force or update_credentials):
                 return _unwritten_result(entity_id, plan)
