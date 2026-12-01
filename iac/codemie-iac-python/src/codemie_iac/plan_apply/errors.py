@@ -204,6 +204,16 @@ class DeclinedCreateError(PlatformRejectionError):
         self.status_code = None
         self.structured_errors = None
 
+    def scrubbed(self, secrets: Iterable[str]) -> "DeclinedCreateError":
+        """The same error with the platform's text scrubbed, then capped (the
+        cap comes second so it cannot cut a secret and leave a prefix)."""
+        return DeclinedCreateError(
+            self.error_type,
+            self.entity_kind,
+            self.entity_name,
+            scrub(self.reason, secrets)[:_DETAIL_LIMIT],
+        )
+
 
 _DETAIL_LIMIT = 500
 

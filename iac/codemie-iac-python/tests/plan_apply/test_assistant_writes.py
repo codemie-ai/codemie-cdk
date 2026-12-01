@@ -18,10 +18,17 @@
 from types import SimpleNamespace
 
 import pytest
+from codemie_iac.credentials import CredentialRef
 from codemie_iac.plan_apply.bulk_create import (
     BulkCreator,
 )
-from codemie_iac.plan_apply.errors import ApplyError, PlatformRejectionError
+from codemie_iac.plan_apply.credentials import EnvCredentialResolver
+from codemie_iac.plan_apply.errors import (
+    ApplyError,
+    DeclinedCreateError,
+    PlatformRejectionError,
+)
+from codemie_iac.plan_apply.single_apply import SingleEntityPlanner
 from .fakes import (
     FakeAssistants,
     FakeClient,
@@ -34,6 +41,14 @@ from .helpers import (
     _live_assistant,
     _planner,
 )
+
+_LEAK = "s3cr3t-quoted-by-platform"
+
+
+def _resolver_that_revealed(secret):
+    resolver = EnvCredentialResolver({"V": secret})
+    resolver.resolve(CredentialRef("env:V"))
+    return resolver
 
 
 def test_bulk_create_reports_a_declined_assistant_as_failed():
@@ -125,3 +140,46 @@ def test_bulk_stops_at_a_declined_create():
     assert report.created == []
     assert "not saved: X" in report.failed.reason
     assert len(client.assistants.calls_to("create")) == 1
+
+
+def test_declined_message_is_scrubbed_before_it_reaches_a_library_caller():
+    client = FakeClient(
+        assistants=FakeAssistants(
+            create=_no_id(SimpleNamespace(message=f"bad {_LEAK}"))
+        )
+    )
+    resolver = _resolver_that_revealed(_LEAK)
+    report = BulkCreator(client, credentials=resolver).create_all(
+        [_assistant()], TARGET
+    )
+    assert _LEAK not in report.failed.reason
+    with pytest.raises(ApplyError) as raised:
+        SingleEntityPlanner(client, credentials=resolver).apply(
+            _assistant(), None, TARGET
+        )
+    assert _LEAK not in raised.value.reason
+    assert _LEAK not in str(raised.value)
+
+
+def test_cap_cannot_leave_a_prefix_of_a_secret():
+    message = "x" * 495 + _LEAK
+    error = DeclinedCreateError("integration_missing", "assistant", "a", message)
+    capped = error.scrubbed([_LEAK]).reason
+    assert len(capped) <= 500
+    assert _LEAK[:5] not in capped
+
+
+def test_missing_integrations_without_a_message_names_the_credential_types():
+    client = FakeClient(assistants=FakeAssistants(create=_declined()))
+    with pytest.raises(ApplyError) as raised:
+        _planner(client).apply(_assistant(), None, TARGET)
+    assert "credential types: Jira" in raised.value.reason
+    assert "no assistant id" not in raised.value.reason
+
+
+def test_missing_integrations_with_a_message_keeps_the_credential_types():
+    client = FakeClient(assistants=FakeAssistants(create=_declined("not saved: X")))
+    with pytest.raises(ApplyError) as raised:
+        _planner(client).apply(_assistant(), None, TARGET)
+    assert "not saved: X" in raised.value.reason
+    assert "credential types: Jira" in raised.value.reason

@@ -74,7 +74,12 @@ from .bulk_create import (
     check_credentials,
     check_references,
 )
-from .errors import PLATFORM_ERRORS, ApplyError, PlatformRejectionError
+from .errors import (
+    PLATFORM_ERRORS,
+    ApplyError,
+    DeclinedCreateError,
+    PlatformRejectionError,
+)
 from .existing import existing_category
 from .field_policy import FieldPolicy, policy_for
 from .guards import (
@@ -787,6 +792,9 @@ class SingleEntityPlanner:
                 exc,
                 self._credentials.revealed_values(),
             )
+        except DeclinedCreateError as exc:
+            # The platform's own text may quote a resolved credential.
+            rejection = exc.scrubbed(self._credentials.revealed_values())
         else:
             rejection = None
         if rejection is not None:

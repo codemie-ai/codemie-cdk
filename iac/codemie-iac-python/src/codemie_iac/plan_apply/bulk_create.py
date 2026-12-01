@@ -56,6 +56,7 @@ from .credentials import (
 from .errors import (
     PLATFORM_ERRORS,
     ApplyError,
+    DeclinedCreateError,
     FieldError,
     PlatformRejectionError,
     UnresolvedReferenceError,
@@ -581,6 +582,9 @@ class BulkCreator:
                 exc,
                 self._credentials.revealed_values(),
             )
+        except DeclinedCreateError as exc:
+            # The platform's own text may quote a resolved credential.
+            rejection = exc.scrubbed(self._credentials.revealed_values())
         else:
             rejection = None
         if rejection is not None:
