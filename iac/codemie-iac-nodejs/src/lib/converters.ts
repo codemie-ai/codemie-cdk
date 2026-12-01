@@ -198,6 +198,9 @@ export function assistantResponseToResource(assistant: AssistantResponse): Assis
     ...(subAssistants && { sub_assistants: subAssistants }),
     ...(assistant.prompt_variables && { prompt_variables: assistant.prompt_variables }),
     ...(categories && { categories }),
+    // Empty or absent means "not set".
+    ...(assistant.disabled_context_tools &&
+      assistant.disabled_context_tools.length > 0 && { disabled_context_tools: assistant.disabled_context_tools }),
   };
 }
 
