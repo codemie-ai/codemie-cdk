@@ -58,9 +58,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, computed_field, model_validator
 
-from ..credentials import CredentialRef
+from ..credentials import CredentialRef, is_mask
 from ..envelope import Document, DocumentKind
 from .credentials import (
     MCP_REF_FIELDS,
@@ -75,6 +75,7 @@ from .bulk_create import (
     check_references,
 )
 from .errors import PLATFORM_ERRORS, ApplyError, PlatformRejectionError
+from .existing import existing_category
 from .field_policy import FieldPolicy, policy_for
 from .guards import (
     guard_datasource_identity,
@@ -125,7 +126,6 @@ _PROJECT_FIELDS = {
     DocumentKind.INTEGRATION: "project_name",
 }
 
-_MASK_LENGTHS = frozenset({8, 10})
 _NESTED_DATASOURCE_KEYS = (
     "code",
     "git_faq",
@@ -178,18 +178,12 @@ class Plan(BaseModel):
 # --- normalisation ---------------------------------------------------------
 
 
-def _is_mask(value: Any) -> bool:
-    return (
-        isinstance(value, str) and len(value) in _MASK_LENGTHS and set(value) == {"*"}
-    )
-
-
 def _has_mask(value: Any) -> bool:
     if isinstance(value, Mapping):
         return any(_has_mask(v) for v in value.values())
     if isinstance(value, list):
         return any(_has_mask(v) for v in value)
-    return _is_mask(value)
+    return is_mask(value)
 
 
 def _canon(value: Any) -> Any:
@@ -267,6 +261,15 @@ def _credential_finding(
     return CannotCompare(field=field, reason=reason)
 
 
+def _prompt_variable_finding(
+    spec: Any, resolver: EnvCredentialResolver
+) -> list[CannotCompare]:
+    refs = resolver.collect_refs(
+        SimpleNamespace(prompt_variables=getattr(spec, "prompt_variables", None))
+    )
+    return [_credential_finding("prompt_variables", refs, resolver)] if refs else []
+
+
 def _credential_findings(
     document: Document, resolver: EnvCredentialResolver
 ) -> list[CannotCompare]:
@@ -288,7 +291,7 @@ def _credential_findings(
     token = getattr(spec, "access_token", None)
     if token is not None:
         findings.append(_credential_finding("access_token", [token], resolver))
-    return findings
+    return findings + _prompt_variable_finding(spec, resolver)
 
 
 def _datasource_secret_view(spec: Any, settings: Any) -> SimpleNamespace:
@@ -521,6 +524,29 @@ def _compare_field(
     return None
 
 
+def _sensitive_keys(items: Any) -> list[Any]:
+    return sorted(v.get("key") for v in items or [] if v.get("is_sensitive"))
+
+
+def _compare_prompt_variables(
+    field: str, document_value: Any, live_value: Any
+) -> Difference | CannotCompare | None:
+    """Sensitive variables are compared by key only (their values are masked and
+    reported separately); the others are compared like any list field."""
+    if _sensitive_keys(document_value) != _sensitive_keys(live_value):
+        return Difference(
+            field=field, document_value=document_value, live_value=live_value
+        )
+
+    def plain(items: Any) -> list[Any]:
+        return [v for v in items or [] if not v.get("is_sensitive")]
+
+    return _compare_field(field, plain(document_value), plain(live_value))
+
+
+_FIELD_COMPARERS = {"prompt_variables": _compare_prompt_variables}
+
+
 def _unobservable_findings(
     document: Document, live_view: Mapping[str, Any], policy: FieldPolicy
 ) -> list[CannotCompare]:
@@ -557,7 +583,8 @@ def diff(
     )
     credential_fields = {f.field for f in findings}
     unresolvable = {f.field for f in findings if _UNRESOLVABLE in f.reason}
-    handled = {f.field for f in findings} | _reference_fields(document) | policy.deny
+    handled = {f.field for f in findings} - {"prompt_variables"}
+    handled |= _reference_fields(document) | policy.deny
     handled.add("settings")  # compared per key below
     for field, document_value in _document_values(document).items():
         if field in handled or field not in policy.comparable or field not in live_view:
@@ -565,7 +592,8 @@ def diff(
         if document_value is None and field not in _CLEARED_WHEN_OMITTED:
             # not authored: the platform decides
             continue
-        finding = _compare_field(field, document_value, live_view[field])
+        compare = _FIELD_COMPARERS.get(field, _compare_field)
+        finding = compare(field, document_value, live_view[field])
         if finding is not None:
             findings.append(finding)
     findings.extend(_settings_findings(document, live_view, resolver))
@@ -632,6 +660,16 @@ class ApplyResult(BaseModel):
     uncomparable: list[str] = []
     #: False only when an unchanged entity was left alone (empty plan, no write).
     changed: bool = True
+    #: True when an existing entity was reused (categories); nothing was written.
+    skipped: bool = False
+    #: Names of the fields that differ from the reused entity; never values.
+    differing_fields: list[str] = []
+
+    @model_validator(mode="after")
+    def _skipped_writes_nothing(self) -> "ApplyResult":
+        if self.skipped and (self.created or self.changed):
+            raise ValueError("a skipped result is neither created nor changed")
+        return self
 
 
 class SingleEntityPlanner:
@@ -703,6 +741,15 @@ class SingleEntityPlanner:
         check_references([document], ctx)
         check_credentials([document], ctx)
         changed = None  # unknown: write everything
+        existing = existing_category(ctx, document) if entity_id is None else None
+        if existing is not None:
+            return ApplyResult(
+                id=existing[0],
+                created=False,
+                changed=False,
+                skipped=True,
+                differing_fields=existing[1],
+            )
         if entity_id is not None:
             plan = self._plan(document, entity_id, target, ctx)
             if plan.is_empty and not force:
