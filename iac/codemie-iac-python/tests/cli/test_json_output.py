@@ -284,3 +284,18 @@ def test_rejection_findings_json_keeps_only_contract_validation_warnings():
         render_bulk_report(report, json_output=True, status=ExitStatus.APPLY_FAILED)
     )
     assert [w["message"] for w in data["failed"]["contract"]["warnings"]] == ["m"]
+
+
+def test_control_characters_in_coverage_are_escaped_in_text():
+    from codemie_iac.plan_apply.errors import ContractFindings
+
+    found = ContractFindings(coverage={"uncovered_state_ids": ["a\nb\x1b[31mc\x9b"]})
+    text = render_apply_result(
+        ApplyResult(id="i", created=True, contract=found),
+        json_output=False,
+        status=ExitStatus.SUCCESS,
+    )
+    assert "\x1b" not in text and "\x9b" not in text
+    assert '  coverage: {"uncovered_state_ids": ["a\\nb\\u001b[31mc\\u009b"]}' in (
+        text.splitlines()
+    )
