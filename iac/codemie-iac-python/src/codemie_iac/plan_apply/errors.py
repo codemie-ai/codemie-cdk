@@ -290,7 +290,8 @@ def contract_findings_from_result(
     result: Any, secrets: Iterable[str] = ()
 ) -> ContractFindings:
     """The ``contract_validation`` warnings, truncation and coverage of a
-    save response, scrubbed. Empty for any shape it does not recognise."""
+    save response or a ``ContractValidationError``, scrubbed. Empty for any
+    shape it does not recognise."""
     try:
         secrets = tuple(secrets)
         raw = getattr(result, "warnings", None)
@@ -336,12 +337,15 @@ class PlatformRejectionError(ApplyError):
     ):
         secrets = tuple(secrets)
         self.contract_issues: list[ContractIssueReport] | None = None
+        self.contract: ContractFindings | None = None
         if isinstance(cause, ContractValidationError):
             # Copy, then keep only the copies: the exception holds the
             # response and request.
             self.status_code = getattr(cause.response, "status_code", None)
             self.structured_errors: list[FieldError] | None = None
             self.contract_issues = contract_issues_from_error(cause, secrets) or None
+            found = contract_findings_from_result(cause, secrets)
+            self.contract = None if found.is_empty() else found
         else:
             self.status_code, body = _status_and_body(cause)
             self.structured_errors = _parse_field_errors(body, secrets, typed_errors)

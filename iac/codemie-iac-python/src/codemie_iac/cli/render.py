@@ -222,6 +222,8 @@ def render_bulk_report(
         data = report.model_dump(mode="json")
         for entry in data.get("created", []):
             _contract_payload(entry)
+        if data.get("failed"):
+            _contract_payload(data["failed"])
         return _emit_json(data, status, secrets)
     lines = [f"created {len(report.created)}:"]
     for c in report.created:
@@ -238,6 +240,7 @@ def render_bulk_report(
         lines.append(f"  reason: {failed.reason}")
         lines += _field_error_lines(failed.structured_errors)
         lines += _issue_lines(failed.contract_issues)
+        lines += _contract_lines(failed.contract)
     return _emit_text(lines, secrets)
 
 
@@ -263,7 +266,10 @@ def _error_payload(exc: BaseException) -> dict:
         issues = getattr(exc, "contract_issues", None)
         if issues:
             payload["contract_issues"] = [i.model_dump(mode="json") for i in issues]
-        return payload
+        contract = getattr(exc, "contract", None)
+        if contract is not None:
+            payload["contract"] = contract.model_dump(mode="json")
+        return _contract_payload(payload)
     if isinstance(exc, (ConfigError, InvalidDocumentError)):
         reason = str(exc)
     elif isinstance(exc, ValidationError):
@@ -280,7 +286,8 @@ def _error_lines(exc: BaseException, payload: dict) -> list[str]:
             f"  reason: {payload['reason']}",
         ]
         lines += _field_error_lines(getattr(exc, "structured_errors", None))
-        return lines + _issue_lines(getattr(exc, "contract_issues", None))
+        lines += _issue_lines(getattr(exc, "contract_issues", None))
+        return lines + _contract_lines(getattr(exc, "contract", None))
     if payload["reason"]:
         return [f"error: {payload['error_type']}: {payload['reason']}"]
     return [f"error: {payload['error_type']}"]

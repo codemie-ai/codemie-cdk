@@ -530,3 +530,81 @@ def test_directory_contract_rejection_json_has_both(tmp_path):
     assert data["created"][0]["contract"]["warnings"][0]["message"] == "m"
     assert data["created"][0]["contract"]["coverage"]["total_states"] == 2
     assert len(data["failed"]["contract_issues"]) == 2
+
+
+# --- findings returned with a contract rejection -------------------------------
+
+
+def _rejection_with_findings():
+    from tests.plan_apply.test_error_reporting import _contract_error_with_findings
+
+    return _contract_error_with_findings()
+
+
+def _rejecting_client():
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    return FakeClient(
+        workflows=FakeWorkflows(create_workflow=_rejection_with_findings())
+    )
+
+
+def test_contract_rejection_prints_findings_after_the_issues(tmp_path):
+    status, text = _wf_run(tmp_path, _rejecting_client(), save_validation="strict")
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    issues = [i for i, x in enumerate(lines) if x.startswith("  error: s1")]
+    warning = next(
+        i
+        for i, x in enumerate(lines)
+        if x.startswith("  warning: s2 input_schema.y [UNVERIFIED]")
+    )
+    truncated = lines.index("  warnings truncated: 3")
+    coverage = next(i for i, x in enumerate(lines) if x.startswith("  coverage: "))
+    assert len(issues) == 2
+    assert max(issues) < warning < truncated < coverage
+    assert "not shown" not in text
+
+
+def test_contract_rejection_json_has_findings(tmp_path):
+    status, text = _wf_run(
+        tmp_path, _rejecting_client(), json_output=True, save_validation="strict"
+    )
+    data = json.loads(text)
+    assert status == ExitStatus.APPLY_FAILED
+    assert len(data["contract_issues"]) == 2
+    assert [w["state_id"] for w in data["contract"]["warnings"]] == ["s2"]
+    assert data["contract"]["warnings_truncated"] == 3
+    assert data["contract"]["coverage"]["total_states"] == 2
+
+
+def test_contract_rejection_without_findings_omits_contract_in_json(tmp_path):
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=_contract_rejection()))
+    _, text = _wf_run(tmp_path, client, json_output=True, save_validation="strict")
+    assert "contract" not in json.loads(text)
+
+
+def _directory_rejected_with_findings(tmp_path):
+    _write(tmp_path / "a.yaml", _named_contract_wf("wf-a"))
+    return _rejecting_client()
+
+
+def test_directory_contract_rejection_prints_findings(tmp_path):
+    client = _directory_rejected_with_findings(tmp_path)
+    status, text = _run(tmp_path, client=client)
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    failed = next(i for i, x in enumerate(lines) if x.startswith("failed: "))
+    assert any(x.startswith("  warning: s2") for x in lines[failed:])
+    assert "  warnings truncated: 3" in lines[failed:]
+    assert any(x.startswith("  coverage: ") for x in lines[failed:])
+
+
+def test_directory_contract_rejection_json_has_findings(tmp_path):
+    client = _directory_rejected_with_findings(tmp_path)
+    _, text = _run(tmp_path, client=client, json_output=True)
+    failed = json.loads(text)["failed"]
+    assert [w["state_id"] for w in failed["contract"]["warnings"]] == ["s2"]
+    assert failed["contract"]["warnings_truncated"] == 3

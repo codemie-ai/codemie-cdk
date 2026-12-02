@@ -259,3 +259,28 @@ def test_bulk_report_shows_created_warnings_and_failed_issues():
         render_bulk_report(report, json_output=True, status=ExitStatus.APPLY_FAILED)
     )
     assert data["failed"]["contract_issues"][0]["message"] == "bad"
+
+
+def test_rejection_findings_json_keeps_only_contract_validation_warnings():
+    from codemie_iac.plan_apply.errors import ContractFindings, ContractWarningReport
+
+    found = ContractFindings(
+        warnings=[
+            ContractWarningReport(message="m", kind="contract_validation"),
+            ContractWarningReport(message="other", kind="integration"),
+        ]
+    )
+    report = BulkCreateReport(
+        created=[],
+        failed=FailedEntity(
+            kind=DocumentKind.WORKFLOW,
+            name="v",
+            error_type="platform_rejection",
+            reason="r",
+            contract=found,
+        ),
+    )
+    data = json.loads(
+        render_bulk_report(report, json_output=True, status=ExitStatus.APPLY_FAILED)
+    )
+    assert [w["message"] for w in data["failed"]["contract"]["warnings"]] == ["m"]

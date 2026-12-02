@@ -520,7 +520,9 @@ behave and print exactly as before. On a successful `apply`, contract
 warnings, a truncated-warning count and coverage are printed (and appear under
 `contract` in `--json` output). When the platform rejects the save, each
 issue is printed as its own `error:` line with its state, path, outcome and
-line where known, and `--json` carries them under `contract_issues`.
+line where known, and `--json` carries them under `contract_issues`. The
+contract warnings, truncated-warning count and coverage returned with the
+rejection follow the issues (and appear under `contract` in `--json` output).
 Credential values are scrubbed from all of it.
 
 ## Plan and apply against the platform

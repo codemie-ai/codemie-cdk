@@ -309,3 +309,58 @@ def test_failed_entity_copies_contract_issues_and_omits_when_empty():
     assert plain.contract_issues is None
     assert "contract_issues" not in plain.model_dump(mode="json")
     assert "contract_issues" in failed.model_dump(mode="json")
+
+
+# --- findings returned with a contract rejection ------------------------------
+
+
+def _contract_error_with_findings(secret=SECRET):
+    from codemie_sdk.models.workflow_validation import ContractCoverage, ContractIssue
+
+    exc = _contract_error(secret)
+    exc.warnings = [
+        ContractIssue(
+            kind="contract_validation",
+            state_id="s2",
+            path="input_schema.y",
+            outcome="UNVERIFIED",
+            message=f"unsure {secret}",
+        ),
+        ContractIssue(kind="integration", state_id="zz", message="not shown"),
+    ]
+    exc.warnings_truncated = 3
+    exc.coverage = ContractCoverage(
+        validated_states=1, total_states=2, uncovered_state_ids=[f"u-{secret}"]
+    )
+    return exc
+
+
+def test_contract_rejection_keeps_scrubbed_findings():
+    error = PlatformRejectionError(
+        "platform_rejection", "workflow", "w", _contract_error_with_findings(), [SECRET]
+    )
+    assert len(error.contract_issues) == 2
+    assert [w.state_id for w in error.contract.warnings] == ["s2"]
+    assert error.contract.warnings_truncated == 3
+    assert error.contract.coverage["total_states"] == 2
+    assert SECRET not in str(error.contract.model_dump())
+
+
+def test_contract_rejection_without_findings_has_none():
+    error = PlatformRejectionError(
+        "platform_rejection", "workflow", "w", _contract_error(), [SECRET]
+    )
+    assert error.contract is None
+
+
+def test_failed_entity_copies_rejection_findings_and_omits_when_empty():
+    error = PlatformRejectionError(
+        "platform_rejection", "workflow", "w", _contract_error_with_findings(), [SECRET]
+    )
+    failed = bulk_create._failed(_assistant(), error)
+    assert failed.model_dump(mode="json")["contract"]["warnings_truncated"] == 3
+    bare = PlatformRejectionError(
+        "platform_rejection", "workflow", "w", _contract_error(), [SECRET]
+    )
+    plain = bulk_create._failed(_assistant(), bare)
+    assert "contract" not in plain.model_dump(mode="json")

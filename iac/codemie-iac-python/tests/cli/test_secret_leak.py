@@ -114,3 +114,13 @@ def test_contract_issue_scrubbed_in_text_and_json():
             exc, json_output=as_json, status=ExitStatus.APPLY_FAILED, secrets=[SECRET]
         )
         assert SECRET not in out
+
+
+def test_rejection_findings_scrubbed_in_text_and_json():
+    exc = _failure()
+    exc.contract = _leaky_findings()
+    for as_json in (False, True):
+        out = render_error(
+            exc, json_output=as_json, status=ExitStatus.APPLY_FAILED, secrets=[SECRET]
+        )
+        assert SECRET not in out and "c-[redacted]" in out

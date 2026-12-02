@@ -127,12 +127,16 @@ class FailedEntity(BaseModel):
     reason: str
     structured_errors: list[FieldError] | None = None
     contract_issues: list[ContractIssueReport] | None = None
+    #: Findings the platform returned with the rejection; omitted when empty.
+    contract: ContractFindings | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_empty_contract_issues(self, handler: Any) -> dict[str, Any]:
+    def _omit_empty_contract_data(self, handler: Any) -> dict[str, Any]:
         data = handler(self)
         if not data.get("contract_issues"):
             data.pop("contract_issues", None)
+        if self.contract is None or self.contract.is_empty():
+            data.pop("contract", None)
         return data
 
 
@@ -626,4 +630,5 @@ def _failed(document: Document, error: ApplyError) -> FailedEntity:
         reason=error.reason,
         structured_errors=getattr(error, "structured_errors", None),
         contract_issues=getattr(error, "contract_issues", None),
+        contract=getattr(error, "contract", None),
     )
