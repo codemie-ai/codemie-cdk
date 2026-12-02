@@ -466,3 +466,67 @@ def test_contract_rejection_prints_one_line_per_issue_and_json_issues(tmp_path):
     assert status == 2
     assert len(data["contract_issues"]) == 2
     assert data["structured_errors"] is None
+
+
+# --- directory apply: a contract rejection stops the run -----------------------
+
+
+def _named_contract_wf(name):
+    from codemie_sdk.builders.workflow.definition import WorkflowDefinition
+    from codemie_sdk.models.workflow import WorkflowMode
+
+    from codemie_iac.envelope import Document, DocumentKind, DocumentMeta
+    from codemie_iac.specs.workflow import WorkflowSpec
+
+    definition = WorkflowDefinition(
+        name=name,
+        description="d",
+        mode=WorkflowMode.SEQUENTIAL,
+        save_validation="warn",
+    )
+    return Document(
+        version="v1",
+        meta=DocumentMeta(kind=DocumentKind.WORKFLOW, name=name),
+        spec=WorkflowSpec(workflow=definition),
+    )
+
+
+def _directory_with_rejected_second_workflow(tmp_path):
+    from tests.plan_apply.fakes import FakeWorkflows
+    from tests.plan_apply.test_single_entity_apply import _save_result
+
+    ok, rejection = _save_result(), _contract_rejection()
+
+    class _Workflows(FakeWorkflows):
+        def create_workflow(self, request, typed_errors=True):
+            self.responses["create_workflow"] = (
+                ok if request.name == "wf-a" else rejection
+            )
+            return super().create_workflow(request, typed_errors=typed_errors)
+
+    _write(tmp_path / "a.yaml", _named_contract_wf("wf-a"))
+    _write(tmp_path / "b.yaml", _named_contract_wf("wf-b"))
+    _write(tmp_path / "c.yaml", _named_contract_wf("wf-c"))
+    workflows = _Workflows()
+    return FakeClient(workflows=workflows), workflows
+
+
+def test_directory_contract_rejection_keeps_prior_findings_and_stops(tmp_path):
+    client, workflows = _directory_with_rejected_second_workflow(tmp_path)
+    status, text = _run(tmp_path, client=client)
+    assert status == ExitStatus.APPLY_FAILED
+    assert "    warning: s [UNVERIFIED] m" in text.splitlines()
+    assert any("coverage" in line for line in text.splitlines())
+    assert len([x for x in text.splitlines() if "input_schema.x" in x]) == 2
+    assert len(workflows.calls_to("create_workflow")) == 2
+
+
+def test_directory_contract_rejection_json_has_both(tmp_path):
+    client, _ = _directory_with_rejected_second_workflow(tmp_path)
+    status, text = _run(tmp_path, client=client, json_output=True)
+    data = json.loads(text)
+    assert status == 2
+    assert len(data["created"]) == 1
+    assert data["created"][0]["contract"]["warnings"][0]["message"] == "m"
+    assert data["created"][0]["contract"]["coverage"]["total_states"] == 2
+    assert len(data["failed"]["contract_issues"]) == 2
