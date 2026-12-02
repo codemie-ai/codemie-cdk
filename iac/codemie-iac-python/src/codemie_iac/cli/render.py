@@ -20,6 +20,7 @@ output is additionally passed through ``scrub()`` with any extra ``secrets``.
 """
 
 import json
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -115,6 +116,61 @@ def render_plan(
     return _emit_text(lines, secrets)
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_CONTRACT_KIND = "contract_validation"
+
+
+def _plain(value: Any) -> str:
+    """A printed backend string with control characters collapsed to a space."""
+    return _CONTROL.sub(" ", str(value)).strip()
+
+
+def _issue_parts(issue: Any, with_config: bool) -> list[str]:
+    parts = [_plain(issue.state_id)] if issue.state_id else []
+    if issue.path:
+        parts.append(_plain(issue.path))
+    if with_config and issue.config_path:
+        line = f":{issue.config_line}" if issue.config_line is not None else ""
+        parts.append(f"({_plain(issue.config_path)}{line})")
+    if issue.outcome:
+        parts.append(f"[{_plain(issue.outcome)}]")
+    parts.append(_plain(issue.message))
+    return parts
+
+
+def _contract_lines(findings: Any, indent: str = "  ") -> list[str]:
+    """Warnings, truncation count and coverage of a save, as text lines."""
+    if findings is None:
+        return []
+    lines = [
+        f"{indent}warning: {' '.join(_issue_parts(w, False))}"
+        for w in findings.warnings
+        if w.kind in (None, _CONTRACT_KIND)
+    ]
+    if findings.warnings_truncated > 0:
+        lines.append(f"{indent}warnings truncated: {findings.warnings_truncated}")
+    if findings.coverage:
+        lines.append(f"{indent}coverage: {_val(findings.coverage)}")
+    return lines
+
+
+def _issue_lines(issues: Any, indent: str = "  ") -> list[str]:
+    """One ``error:`` line per contract issue."""
+    return [f"{indent}error: {' '.join(_issue_parts(i, True))}" for i in issues or []]
+
+
+def _contract_payload(data: dict) -> dict:
+    """Keep only ``contract_validation`` warnings in a dumped result."""
+    contract = data.get("contract")
+    if contract:
+        contract["warnings"] = [
+            w
+            for w in contract.get("warnings", [])
+            if w.get("kind") in (None, _CONTRACT_KIND)
+        ]
+    return data
+
+
 def _id_suffix(entity_id: str | None) -> str:
     # The platform does not return an id for every kind (e.g. integrations).
     return f" (id: {entity_id})" if entity_id else ""
@@ -143,11 +199,14 @@ def render_apply_result(
 ) -> str:
     """Render a single-entity apply outcome."""
     if json_output:
-        return _emit_json(result.model_dump(mode="json"), status, secrets)
+        return _emit_json(
+            _contract_payload(result.model_dump(mode="json")), status, secrets
+        )
     lines = [_apply_headline(result)]
     lines += _differs_line(result.differing_fields, "")
     lines += [CREDENTIALS_HINT] if result.credentials_not_compared else []
     lines += [f"warning: could not compare {f}" for f in result.uncomparable]
+    lines += _contract_lines(result.contract)
     return _emit_text(lines, secrets)
 
 
@@ -160,9 +219,14 @@ def render_bulk_report(
 ) -> str:
     """Render a bulk create report: created and skipped entities and the first failure."""
     if json_output:
-        return _emit_json(report.model_dump(mode="json"), status, secrets)
+        data = report.model_dump(mode="json")
+        for entry in data.get("created", []):
+            _contract_payload(entry)
+        return _emit_json(data, status, secrets)
     lines = [f"created {len(report.created)}:"]
-    lines += [f"  {c.kind.value}/{c.name}{_id_suffix(c.id)}" for c in report.created]
+    for c in report.created:
+        lines.append(f"  {c.kind.value}/{c.name}{_id_suffix(c.id)}")
+        lines += _contract_lines(c.contract, "    ")
     if report.skipped:
         lines.append(f"skipped (already exists) {len(report.skipped)}:")
         for e in report.skipped:
@@ -173,6 +237,7 @@ def render_bulk_report(
         lines.append(f"failed: {failed.kind.value}/{failed.name} [{failed.error_type}]")
         lines.append(f"  reason: {failed.reason}")
         lines += _field_error_lines(failed.structured_errors)
+        lines += _issue_lines(failed.contract_issues)
     return _emit_text(lines, secrets)
 
 
@@ -186,7 +251,7 @@ def _validation_reason(exc: ValidationError) -> str:
 def _error_payload(exc: BaseException) -> dict:
     if isinstance(exc, ApplyError):
         errors = getattr(exc, "structured_errors", None)
-        return {
+        payload = {
             "error_type": exc.error_type,
             "kind": exc.entity_kind,
             "name": exc.entity_name,
@@ -195,6 +260,10 @@ def _error_payload(exc: BaseException) -> dict:
                 [e.model_dump(mode="json") for e in errors] if errors else None
             ),
         }
+        issues = getattr(exc, "contract_issues", None)
+        if issues:
+            payload["contract_issues"] = [i.model_dump(mode="json") for i in issues]
+        return payload
     if isinstance(exc, (ConfigError, InvalidDocumentError)):
         reason = str(exc)
     elif isinstance(exc, ValidationError):
@@ -210,7 +279,8 @@ def _error_lines(exc: BaseException, payload: dict) -> list[str]:
             f"error: {payload['kind']}/{payload['name']} [{payload['error_type']}]",
             f"  reason: {payload['reason']}",
         ]
-        return lines + _field_error_lines(getattr(exc, "structured_errors", None))
+        lines += _field_error_lines(getattr(exc, "structured_errors", None))
+        return lines + _issue_lines(getattr(exc, "contract_issues", None))
     if payload["reason"]:
         return [f"error: {payload['error_type']}: {payload['reason']}"]
     return [f"error: {payload['error_type']}"]

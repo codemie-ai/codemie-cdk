@@ -203,3 +203,59 @@ def test_apply_result_json_omits_empty_contract_and_keeps_nulls():
         id="i", created=True, contract=ContractFindings(warnings_truncated=1)
     )
     assert full.model_dump()["contract"]["warnings_truncated"] == 1
+
+
+def test_control_characters_collapsed_in_printed_backend_strings():
+    from codemie_iac.plan_apply.errors import ContractFindings, ContractWarningReport
+
+    found = ContractFindings(
+        warnings=[
+            ContractWarningReport(
+                state_id="s", message="a\nb\x1b[31mc", kind="contract_validation"
+            )
+        ]
+    )
+    text = render_apply_result(
+        ApplyResult(id="i", created=True, contract=found),
+        json_output=False,
+        status=ExitStatus.SUCCESS,
+    )
+    assert "\x1b" not in text
+    assert "warning: s a b [31mc" in text
+
+
+def test_bulk_report_shows_created_warnings_and_failed_issues():
+    from codemie_iac.plan_apply.errors import (
+        ContractFindings,
+        ContractIssueReport,
+        ContractWarningReport,
+    )
+
+    found = ContractFindings(
+        warnings=[
+            ContractWarningReport(state_id="s", message="m", kind="contract_validation")
+        ],
+        warnings_truncated=2,
+    )
+    report = BulkCreateReport(
+        created=[
+            CreatedEntity(kind=DocumentKind.WORKFLOW, name="w", id="1", contract=found)
+        ],
+        failed=FailedEntity(
+            kind=DocumentKind.WORKFLOW,
+            name="v",
+            error_type="platform_rejection",
+            reason="r",
+            contract_issues=[
+                ContractIssueReport(state_id="s2", path="p", message="bad")
+            ],
+        ),
+    )
+    text = render_bulk_report(report, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "    warning: s [" not in text and "warning: s m" in text
+    assert "warnings truncated: 2" in text
+    assert text.count("error: s2 p") == 1
+    data = json.loads(
+        render_bulk_report(report, json_output=True, status=ExitStatus.APPLY_FAILED)
+    )
+    assert data["failed"]["contract_issues"][0]["message"] == "bad"

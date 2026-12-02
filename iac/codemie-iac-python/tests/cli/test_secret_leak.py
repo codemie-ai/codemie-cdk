@@ -75,3 +75,42 @@ def test_extra_secrets_scrubbed_from_apply_result():
         assert SECRET not in out
         if as_json:
             json.loads(out)
+
+
+def _leaky_findings():
+    from codemie_iac.plan_apply.errors import ContractFindings, ContractWarningReport
+
+    return ContractFindings(
+        warnings=[
+            ContractWarningReport(
+                state_id=f"st-{SECRET}",
+                path=f"p-{SECRET}",
+                message=f"m-{SECRET}",
+                kind="contract_validation",
+            )
+        ],
+        coverage={"note": f"c-{SECRET}"},
+    )
+
+
+def test_contract_findings_scrubbed_in_text_and_json():
+    result = ApplyResult(id="i", created=True, contract=_leaky_findings())
+    for as_json in (False, True):
+        out = render_apply_result(
+            result, json_output=as_json, status=ExitStatus.SUCCESS, secrets=[SECRET]
+        )
+        assert SECRET not in out and "[redacted]" in out
+
+
+def test_contract_issue_scrubbed_in_text_and_json():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+
+    exc = _failure()
+    exc.contract_issues = [
+        ContractIssueReport(state_id=f"s-{SECRET}", path="p", message=f"m-{SECRET}")
+    ]
+    for as_json in (False, True):
+        out = render_error(
+            exc, json_output=as_json, status=ExitStatus.APPLY_FAILED, secrets=[SECRET]
+        )
+        assert SECRET not in out

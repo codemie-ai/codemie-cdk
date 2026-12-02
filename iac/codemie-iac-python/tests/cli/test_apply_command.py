@@ -382,3 +382,87 @@ def test_bulk_declined_create_gives_two_and_scrubs_secret(tmp_path, monkeypatch)
     assert status == ExitStatus.APPLY_FAILED
     assert "not saved" in text
     assert SECRET not in text
+
+
+# --- save-time contract findings in the output --------------------------------
+
+
+def _wf_run(tmp_path, client, json_output=False, **engine):
+    from tests.plan_apply.test_single_entity_apply import _contract_wf
+
+    return _run(
+        _write(tmp_path / "w.yaml", _contract_wf(**engine)),
+        client=client,
+        json_output=json_output,
+    )
+
+
+def _wf_client_with(result):
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    return FakeClient(workflows=FakeWorkflows(create_workflow=result))
+
+
+def _extra_integration_warning():
+    from codemie_sdk.models.workflow_validation import ContractIssue
+
+    return ContractIssue(kind="integration", state_id="zz", message="not shown")
+
+
+def test_single_apply_text_shows_warnings_truncation_and_coverage(tmp_path):
+    from tests.plan_apply.test_single_entity_apply import _save_result
+
+    client = _wf_client_with(_save_result([_extra_integration_warning()]))
+    status, text = _wf_run(tmp_path, client, save_validation="warn")
+    assert status == ExitStatus.SUCCESS
+    lines = text.splitlines()
+    assert lines[0].startswith("created")
+    assert "  warning: s [UNVERIFIED] m" in lines
+    assert "  warnings truncated: 3" in lines
+    assert any("coverage" in line and "total_states" in line for line in lines)
+    assert "not shown" not in text and "zz" not in text
+
+
+def test_single_apply_json_shows_only_contract_validation_warnings(tmp_path):
+    from tests.plan_apply.test_single_entity_apply import _save_result
+
+    client = _wf_client_with(_save_result([_extra_integration_warning()]))
+    status, text = _wf_run(tmp_path, client, json_output=True, save_validation="warn")
+    data = json.loads(text)
+    assert status == 0
+    assert [w["message"] for w in data["contract"]["warnings"]] == ["m"]
+    assert data["contract"]["warnings_truncated"] == 3
+    assert data["contract"]["coverage"]["total_states"] == 2
+
+
+def test_legacy_workflow_output_is_unchanged(tmp_path):
+    status, text = _wf_run(tmp_path, FakeClient(), json_output=False)
+    assert status == 0
+    assert text == "created (id: wf-1)\n"
+    _, data = _wf_run(tmp_path, FakeClient(), json_output=True)
+    assert "contract" not in json.loads(data)
+
+
+def _contract_rejection():
+    from tests.plan_apply.test_error_reporting import _contract_error
+
+    return _contract_error()
+
+
+def test_contract_rejection_prints_one_line_per_issue_and_json_issues(tmp_path):
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    exc = _contract_rejection()
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=exc))
+    status, text = _wf_run(tmp_path, client, save_validation="warn")
+    assert status == ExitStatus.APPLY_FAILED == 2
+    issue = [x for x in text.splitlines() if "input_schema.x" in x]
+    assert len(issue) == 2
+    assert "s1" in issue[0] and "states[0]" in issue[0] and "7" in issue[0]
+    assert "[ERROR]" in issue[0]
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=exc))
+    status, text = _wf_run(tmp_path, client, json_output=True, save_validation="warn")
+    data = json.loads(text)
+    assert status == 2
+    assert len(data["contract_issues"]) == 2
+    assert data["structured_errors"] is None
