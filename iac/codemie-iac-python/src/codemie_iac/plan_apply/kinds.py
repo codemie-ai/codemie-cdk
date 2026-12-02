@@ -33,7 +33,7 @@ returned, never stored.
 """
 
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -74,7 +74,12 @@ from pydantic import BaseModel, ValidationError
 
 from ..envelope import Document, DocumentKind
 from ..specs.workflow import declares_save_time_contract
-from .errors import ApplyError, DeclinedCreateError
+from .errors import (
+    ApplyError,
+    ContractFindings,
+    DeclinedCreateError,
+    contract_findings_from_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +141,19 @@ def created_id(
                 type(exc).__name__,
             )
     return entity_id
+
+
+def save_findings(
+    document: Document, response: Any, secrets: Iterable[str] = ()
+) -> ContractFindings | None:
+    """Contract findings of a successful workflow save, or ``None``.
+
+    Only a workflow that declares a save-time contract key carries findings;
+    an empty or unreadable result is ``None`` so the output stays legacy."""
+    if not wants_typed_errors(document):
+        return None
+    found = contract_findings_from_result(response, secrets)
+    return None if found.is_empty() else found
 
 
 # --- shared helpers --------------------------------------------------------

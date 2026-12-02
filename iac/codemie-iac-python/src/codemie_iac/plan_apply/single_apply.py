@@ -66,6 +66,7 @@ from pydantic import (
     ConfigDict,
     Field,
     computed_field,
+    model_serializer,
     model_validator,
 )
 
@@ -86,6 +87,7 @@ from .bulk_create import (
 from .errors import (
     PLATFORM_ERRORS,
     ApplyError,
+    ContractFindings,
     DeclinedCreateError,
     PlatformRejectionError,
 )
@@ -98,7 +100,7 @@ from .guards import (
     with_default_project,
     guard_supported,
 )
-from .kinds import adapter_for, created_id, wants_typed_errors
+from .kinds import adapter_for, created_id, save_findings, wants_typed_errors
 from .lookup import NameLookup
 
 __all__ = [
@@ -684,6 +686,15 @@ class ApplyResult(BaseModel):
     #: True when credential references were left unwritten because their live
     #: values are masked; ``update_credentials`` rotates them.
     credentials_not_compared: bool = False
+    #: Save-time contract findings of a workflow that opted in; omitted when empty.
+    contract: ContractFindings | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_contract(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if self.contract is None or self.contract.is_empty():
+            data.pop("contract", None)
+        return data
 
     @model_validator(mode="after")
     def _skipped_writes_nothing(self) -> "ApplyResult":
@@ -821,7 +832,7 @@ class SingleEntityPlanner:
                     extra["secret_keys"] = self._credentials.provider_secret_keys(
                         document.spec
                     )
-                adapter.update(
+                response = adapter.update(
                     self._client, document, entity_id, resolved, changed, **extra
                 )
         except PLATFORM_ERRORS as exc:
@@ -842,8 +853,16 @@ class SingleEntityPlanner:
             rejection = None
         if rejection is not None:
             raise rejection
+        secrets = self._credentials.revealed_values()
         if entity_id is not None:
-            return ApplyResult(id=entity_id, created=False)
+            return ApplyResult(
+                id=entity_id,
+                created=False,
+                contract=save_findings(document, response, secrets),
+            )
+        new_id = created_id(adapter, self._client, document, response)
         return ApplyResult(
-            id=created_id(adapter, self._client, document, response), created=True
+            id=new_id,
+            created=True,
+            contract=save_findings(document, response, secrets),
         )

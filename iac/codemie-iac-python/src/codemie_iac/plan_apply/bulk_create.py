@@ -56,6 +56,7 @@ from .credentials import (
 from .errors import (
     PLATFORM_ERRORS,
     ApplyError,
+    ContractFindings,
     ContractIssueReport,
     DeclinedCreateError,
     FieldError,
@@ -65,7 +66,7 @@ from .errors import (
 )
 from .existing import existing_category
 from .guards import guard_name, guard_project, guard_supported, with_default_project
-from .kinds import adapter_for, created_id, wants_typed_errors
+from .kinds import adapter_for, created_id, save_findings, wants_typed_errors
 from .lookup import EntityKey, NameLookup, Reference
 from .ordering import EDGE_EXTRACTORS, DependencyGraph, value_edges
 
@@ -95,6 +96,15 @@ class CreatedEntity(BaseModel):
     kind: DocumentKind
     name: str
     id: str | None = None
+    #: Save-time contract findings of a workflow that opted in; omitted when empty.
+    contract: ContractFindings | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_contract(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if self.contract is None or self.contract.is_empty():
+            data.pop("contract", None)
+        return data
 
 
 class SkippedEntity(BaseModel):
@@ -602,7 +612,10 @@ class BulkCreator:
         entity_id = created_id(adapter, self._client, document, response)
         if entity_id is not None:
             ctx.created[(kind, name)] = entity_id
-        return CreatedEntity(kind=kind, name=name, id=entity_id)
+        findings = save_findings(
+            document, response, self._credentials.revealed_values()
+        )
+        return CreatedEntity(kind=kind, name=name, id=entity_id, contract=findings)
 
 
 def _failed(document: Document, error: ApplyError) -> FailedEntity:

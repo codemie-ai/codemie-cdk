@@ -184,3 +184,22 @@ def test_report_without_skips_renders_no_skipped_block():
         BulkCreateReport(created=[]), json_output=False, status=ExitStatus.SUCCESS
     )
     assert "skipped" not in text
+
+
+def test_apply_result_json_omits_empty_contract_and_keeps_nulls():
+    from codemie_iac.plan_apply.errors import ContractFindings
+
+    plain = json.loads(
+        render_apply_result(
+            ApplyResult(id=None, created=True),
+            json_output=True,
+            status=ExitStatus.SUCCESS,
+        )
+    )
+    assert "contract" not in plain and plain["id"] is None
+    empty = ApplyResult(id="i", created=True, contract=ContractFindings())
+    assert "contract" not in empty.model_dump()
+    full = ApplyResult(
+        id="i", created=True, contract=ContractFindings(warnings_truncated=1)
+    )
+    assert full.model_dump()["contract"]["warnings_truncated"] == 1
