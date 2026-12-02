@@ -201,6 +201,50 @@ def test_typed_non_contract_rejection_maps_details_errors_to_field_errors():
     assert SECRET not in f"{item}"
 
 
+def test_typed_detail_item_keeps_outcome_and_config_path_scrubbed_and_capped():
+    error = _typed_rejection(
+        {
+            "errors": [
+                {
+                    "message": "bad",
+                    "outcome": "ERROR",
+                    "config_path": f"states[0].{SECRET}",
+                    "config_line": True,
+                },
+                {"message": "long", "config_path": "x" * 2000},
+            ]
+        }
+    )
+    first, second = error.structured_errors
+    assert "ERROR" in first.message and "states[0]." in first.message
+    assert SECRET not in first.message
+    assert "line" not in first.message
+    assert len(second.message) < 1000
+
+
+def test_typed_detail_item_appends_scrubbed_capped_details_text():
+    error = _typed_rejection(
+        {
+            "errors": [
+                {
+                    "message": "Resource not found",
+                    "details": f"Assistant 'abc' does not exist {SECRET}",
+                },
+                {"message": "YAML parsing failed", "details": "mapping at line 3"},
+                {"message": "long", "details": "y" * 2000},
+                {"message": "plain", "details": ""},
+            ]
+        }
+    )
+    found, yaml_error, long, plain = error.structured_errors
+    assert "Resource not found" in found.message
+    assert "Assistant 'abc' does not exist" in found.message
+    assert SECRET not in found.message
+    assert "mapping at line 3" in yaml_error.message
+    assert len(long.message) < 1000
+    assert plain.message == "plain"
+
+
 def test_typed_non_contract_rejection_without_items_keeps_outer_and_details_message():
     error = _typed_rejection({"message": f"inner {SECRET}", "errors": []})
     (item,) = error.structured_errors

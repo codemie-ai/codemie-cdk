@@ -135,6 +135,9 @@ def _fastapi_errors(detail: Any, secrets: Iterable[str]) -> list[FieldError]:
     return found
 
 
+_DIAGNOSTIC_LIMIT = 200
+
+
 def _detail_item(item: Any, secrets: Iterable[str]) -> FieldError | None:
     """One ``details.errors`` item of an opted-in save rejection."""
     if not isinstance(item, dict) or not isinstance(item.get("message"), str):
@@ -143,8 +146,16 @@ def _detail_item(item: Any, secrets: Iterable[str]) -> FieldError | None:
     state = item.get("state_id") if isinstance(item.get("state_id"), str) else None
     field = ": ".join(p for p in (state, path) if p) or _GENERAL
     message = item["message"]
-    if isinstance(item.get("config_line"), int):
-        message = f"{message} (line {item['config_line']})"
+    line = item.get("config_line")
+    if isinstance(line, int) and not isinstance(line, bool):
+        message = f"{message} (line {line})"
+    for key in ("outcome", "config_path"):
+        value = item.get(key)
+        if isinstance(value, str) and value:
+            message = f"{message} [{key}: {value[:_DIAGNOSTIC_LIMIT]}]"
+    text = item.get("details")
+    if isinstance(text, str) and text:
+        message = f"{message}: {text[:_DIAGNOSTIC_LIMIT]}"
     return FieldError(field=scrub(field, secrets), message=scrub(message, secrets))
 
 

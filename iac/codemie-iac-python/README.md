@@ -513,6 +513,16 @@ rejected. The `env`/`headers`/`args`/`url` fields are not: as noted above,
 narrowing them is a best-effort, whole-value match, never an enforced
 guarantee.
 
+**Save-time contracts (opt-in).** A workflow that sets any of
+`save_validation`, `require_input_contracts` or `input_schema` asks the
+platform to validate its contracts on save; workflows without these keys
+behave and print exactly as before. On a successful `apply`, contract
+warnings, a truncated-warning count and coverage are printed (and appear under
+`contract` in `--json` output). When the platform rejects the save, each
+issue is printed as its own `error:` line with its state, path, outcome and
+line where known, and `--json` carries them under `contract_issues`.
+Credential values are scrubbed from all of it.
+
 ## Plan and apply against the platform
 
 `codemie_iac.plan_apply` is the only part of this package that talks to the
