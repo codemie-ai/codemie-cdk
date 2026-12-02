@@ -221,3 +221,55 @@ def test_adding_a_plain_variable_next_to_a_sensitive_one_is_written():
     client, _ = _apply_to(live, _sensitive_doc())
     request = client.assistants.calls_to("update")[0].args[1]
     assert _sent_variables(request) == {"api_key": SECRET, "plain": "hello"}
+
+
+def _contract_workflow(**engine):
+    from codemie_sdk.builders.workflow.definition import WorkflowDefinition
+    from codemie_sdk.models.workflow import WorkflowMode
+    from codemie_iac.specs.workflow import WorkflowSpec
+    from .write_helpers import _doc
+
+    definition = WorkflowDefinition(
+        name="wf", description="d", mode=WorkflowMode.SEQUENTIAL, **engine
+    )
+    return _doc(DocumentKind.WORKFLOW, "wf", WorkflowSpec(workflow=definition))
+
+
+def test_opted_in_workflow_create_sends_typed_errors():
+    client = FakeClient()
+    BulkCreator(client).create_all([_contract_workflow(save_validation="warn")], TARGET)
+    assert client.workflows.calls_to("create_workflow")[0].kwargs == {
+        "typed_errors": True
+    }
+
+
+def test_opted_in_workflow_update_sends_typed_errors():
+    from .fakes import FakeWorkflows
+
+    live = SimpleNamespace(id="wf-1", name="wf", icon_url=None)
+    client = FakeClient(workflows=FakeWorkflows(get=live))
+    doc = _contract_workflow(require_input_contracts=False)
+    SingleEntityPlanner(client).apply(doc, "wf-1", TARGET, force=True)
+    assert client.workflows.calls_to("update")[0].kwargs == {"typed_errors": True}
+
+
+def test_other_workflows_and_kinds_send_no_typed_errors():
+    client = FakeClient()
+    BulkCreator(client).create_all(
+        [_contract_workflow(runtime_validation="warn"), _assistant()], TARGET
+    )
+    assert client.workflows.calls_to("create_workflow")[0].kwargs == {}
+    assert client.assistants.calls_to("create")[0].kwargs == {}
+
+
+def test_opted_in_workflow_rejection_parses_typed_errors():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+    from .fakes import FakeWorkflows
+    from .test_error_reporting import _contract_error
+
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=_contract_error()))
+    report = BulkCreator(client).create_all(
+        [_contract_workflow(save_validation="strict")], TARGET
+    )
+    assert report.failed is not None
+    assert isinstance(report.failed.contract_issues[0], ContractIssueReport)

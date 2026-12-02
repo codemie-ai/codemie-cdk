@@ -26,7 +26,7 @@ from codemie_sdk.models.assistant import MCPServerConfig
 from codemie_sdk.models.workflow import WorkflowMode
 from codemie_iac.envelope import Bundle, Document, DocumentMeta
 from codemie_iac.serializer import from_yaml, to_yaml
-from codemie_iac.specs.workflow import WorkflowSpec
+from codemie_iac.specs.workflow import WorkflowSpec, declares_save_time_contract
 
 
 def test_workflow_spec_wraps_definition_directly():
@@ -203,3 +203,50 @@ def test_contract_key_round_trips_and_renders(definition, read, expected):
     assert restored.root[0].spec == spec
     config = yaml.safe_load(definition.to_yaml_config(None))
     assert read(config) == expected
+
+
+def _rewritten_from_yaml():
+    doc = Document(
+        version="v1",
+        meta=DocumentMeta(kind="workflow", name="wf"),
+        spec=WorkflowSpec(workflow=_engine()),
+    )
+    return from_yaml(to_yaml(Bundle([doc]))).root[0].spec
+
+
+OPT_IN_CASES = [
+    pytest.param(_rewritten_from_yaml(), False, id="rewritten-yaml-all-none"),
+    pytest.param(
+        WorkflowSpec(workflow=_engine(runtime_validation="strict")),
+        False,
+        id="runtime-only",
+    ),
+    pytest.param(
+        WorkflowSpec(workflow=_with_state(runtime_validation="warn")),
+        False,
+        id="state-runtime-only",
+    ),
+    pytest.param(
+        WorkflowSpec(workflow=_engine(save_validation="warn")), True, id="workflow"
+    ),
+    pytest.param(
+        WorkflowSpec(workflow=_with_state(save_validation="strict")),
+        True,
+        id="state-save_validation",
+    ),
+    pytest.param(
+        WorkflowSpec(workflow=_with_state(input_schema="s.json")),
+        True,
+        id="state-input_schema",
+    ),
+    pytest.param(
+        WorkflowSpec(workflow=_engine(require_input_contracts=False)),
+        True,
+        id="require-false",
+    ),
+]
+
+
+@pytest.mark.parametrize(("spec", "expected"), OPT_IN_CASES)
+def test_declares_save_time_contract(spec, expected):
+    assert declares_save_time_contract(spec) is expected

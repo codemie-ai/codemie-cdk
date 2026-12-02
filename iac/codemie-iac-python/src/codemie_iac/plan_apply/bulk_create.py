@@ -65,7 +65,7 @@ from .errors import (
 )
 from .existing import existing_category
 from .guards import guard_name, guard_project, guard_supported, with_default_project
-from .kinds import adapter_for, created_id
+from .kinds import adapter_for, created_id, wants_typed_errors
 from .lookup import EntityKey, NameLookup, Reference
 from .ordering import EDGE_EXTRACTORS, DependencyGraph, value_edges
 
@@ -590,6 +590,7 @@ class BulkCreator:
                 name,
                 exc,
                 self._credentials.revealed_values(),
+                typed_errors=wants_typed_errors(document),
             )
         except DeclinedCreateError as exc:
             # The platform's own text may quote a resolved credential.

@@ -98,7 +98,7 @@ from .guards import (
     with_default_project,
     guard_supported,
 )
-from .kinds import adapter_for, created_id
+from .kinds import adapter_for, created_id, wants_typed_errors
 from .lookup import NameLookup
 
 __all__ = [
@@ -833,6 +833,7 @@ class SingleEntityPlanner:
                 document.meta.name,
                 exc,
                 self._credentials.revealed_values(),
+                typed_errors=wants_typed_errors(document),
             )
         except DeclinedCreateError as exc:
             # The platform's own text may quote a resolved credential.

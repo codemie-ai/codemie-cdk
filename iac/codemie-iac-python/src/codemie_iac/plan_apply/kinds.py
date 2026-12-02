@@ -73,6 +73,7 @@ from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowUpdateReq
 from pydantic import BaseModel, ValidationError
 
 from ..envelope import Document, DocumentKind
+from ..specs.workflow import declares_save_time_contract
 from .errors import ApplyError, DeclinedCreateError
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,18 @@ def _workflow_body(document: Document, resolved: Resolved) -> dict:
 
 def _workflow_update_body(document: Document, resolved: Resolved, live: Any) -> dict:
     return _clear_omitted_icon(_workflow_body(document, resolved), live)
+
+
+def _workflow_call_options(document: Document) -> dict:
+    """Opted-in workflows ask the SDK for typed contract results and errors."""
+    return {"typed_errors": True} if declares_save_time_contract(document.spec) else {}
+
+
+def wants_typed_errors(document: Document) -> bool:
+    """Whether a rejection of this document is parsed as typed contract errors."""
+    return document.meta.kind is DocumentKind.WORKFLOW and (
+        declares_save_time_contract(document.spec)
+    )
 
 
 def _integration_body(document: Document, resolved: Resolved) -> dict:
@@ -410,10 +423,12 @@ def _make_adapter(
     adjust_update: Callable[[dict, frozenset[str] | None], dict] | None = None,
     check_response: Callable[[Any, Document], None] | None = None,
     check_create: Callable[[Any, Document], None] | None = None,
+    call_options: Callable[[Document], dict] | None = None,
 ) -> KindAdapter:
     def send(method, document, *args, check=check_response):
+        options = call_options(document) if call_options is not None else {}
         with _no_request_body_log():
-            response = method(*args)
+            response = method(*args, **options)
         if check is not None:
             check(response, document)
         return response
@@ -828,6 +843,7 @@ ADAPTERS: dict[DocumentKind, KindAdapter] = {
         update_cls=WorkflowUpdateRequest,
         create_method="create_workflow",
         update_body=_workflow_update_body,
+        call_options=_workflow_call_options,
     ),
     DocumentKind.CATEGORY: _make_adapter(
         service="categories",
