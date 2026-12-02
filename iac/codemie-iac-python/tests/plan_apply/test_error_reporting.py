@@ -112,3 +112,156 @@ def test_unexpected_error_keeps_created_list_and_reports_failure(monkeypatch):
     assert [e.name for e in report.created] == ["cat"]
     assert report.failed.name == "second"
     assert report.failed.error_type == "apply_failed"
+
+
+def _contract_error(secret=SECRET):
+    import requests
+    from codemie_sdk.exceptions import ContractValidationError
+    from codemie_sdk.models.workflow_validation import ContractIssue
+
+    response = requests.Response()
+    response.status_code = 400
+    response.request = requests.Request(
+        "PUT", "https://x/v1/workflows/w", data=secret
+    ).prepare()
+    original = requests.HTTPError("bad", response=response)
+    issue = ContractIssue(
+        state_id="s1",
+        path="input_schema.x",
+        config_path="states[0]",
+        config_line=7,
+        outcome="ERROR",
+        message=f"bad {secret}",
+    )
+    try:
+        raise ContractValidationError(
+            f"rejected {secret}", errors=[issue, issue], warnings=[], response=response
+        ) from original
+    except ContractValidationError as exc:
+        return exc
+
+
+def test_contract_rejection_copies_scrubbed_issues_and_drops_exception():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+
+    error = PlatformRejectionError(
+        "platform_rejection", "workflow", "w", _contract_error(), [SECRET]
+    )
+    assert error.structured_errors is None
+    assert len(error.contract_issues) == 2
+    report = error.contract_issues[0]
+    assert isinstance(report, ContractIssueReport)
+    assert (report.state_id, report.path, report.config_path) == (
+        "s1",
+        "input_schema.x",
+        "states[0]",
+    )
+    assert (report.config_line, report.outcome) == (7, "ERROR")
+    assert SECRET not in f"{error} {error.reason} {error.contract_issues}"
+    assert error.__cause__ is None and error.__context__ is None
+    assert not any(
+        isinstance(v, BaseException) or hasattr(v, "request")
+        for v in vars(error).values()
+    )
+
+
+def test_non_contract_rejection_has_no_contract_issues():
+    cause = ApiError("x", 422)
+    error = PlatformRejectionError("platform_rejection", "assistant", "a", cause)
+    assert error.contract_issues is None
+
+
+def _typed_rejection(details, secret=SECRET):
+    cause = ApiError("rejected", 400)
+    cause.response = {"error": {"message": f"outer {secret}", "details": details}}
+    return PlatformRejectionError(
+        "platform_rejection", "workflow", "w", cause, [secret], typed_errors=True
+    )
+
+
+def test_typed_non_contract_rejection_maps_details_errors_to_field_errors():
+    error = _typed_rejection(
+        {
+            "errors": [
+                {
+                    "state_id": "s1",
+                    "path": "tools.0",
+                    "message": f"nope {SECRET}",
+                    "config_line": 12,
+                },
+                "junk",
+                {"path": "p"},
+            ]
+        }
+    )
+    assert len(error.structured_errors) == 1
+    item = error.structured_errors[0]
+    assert item.field == "s1: tools.0"
+    assert "nope" in item.message and "line 12" in item.message
+    assert SECRET not in f"{item}"
+
+
+def test_typed_non_contract_rejection_without_items_keeps_outer_and_details_message():
+    error = _typed_rejection({"message": f"inner {SECRET}", "errors": []})
+    (item,) = error.structured_errors
+    assert "outer" in item.message and "inner" in item.message
+    assert SECRET not in item.message
+
+
+def test_untyped_dict_details_unchanged():
+    cause = ApiError("rejected", 400)
+    cause.response = {
+        "error": {"message": "outer", "details": {"errors": [{"message": "m"}]}}
+    }
+    error = PlatformRejectionError("platform_rejection", "workflow", "w", cause)
+    assert [e.message for e in error.structured_errors] == ["outer"]
+
+
+def test_contract_findings_from_result_maps_and_scrubs():
+    from codemie_sdk.models.workflow_validation import (
+        ContractCoverage,
+        ContractIssue,
+        WorkflowSaveResult,
+    )
+    from codemie_iac.plan_apply.errors import contract_findings_from_result
+
+    result = WorkflowSaveResult(
+        {"id": "1"},
+        warnings=[
+            ContractIssue(
+                kind="contract_validation",
+                state_id="s",
+                outcome="UNVERIFIED",
+                message=f"m {SECRET}",
+            ),
+            ContractIssue(kind="integration", message="other"),
+        ],
+        coverage=ContractCoverage(validated_states=1, total_states=2),
+        warnings_truncated=3,
+    )
+    found = contract_findings_from_result(result, [SECRET])
+    assert [w.message for w in found.warnings] == ["m [redacted]"]
+    assert found.warnings[0].kind == "contract_validation"
+    assert found.warnings_truncated == 3
+    assert found.coverage["total_states"] == 2
+    assert not found.is_empty()
+
+
+def test_contract_findings_from_malformed_result_is_empty():
+    from codemie_iac.plan_apply.errors import contract_findings_from_result
+
+    for bad in (None, {}, {"id": "1"}, object(), "x"):
+        assert contract_findings_from_result(bad, []).is_empty()
+
+
+def test_failed_entity_copies_contract_issues_and_omits_when_empty():
+    error = PlatformRejectionError(
+        "platform_rejection", "workflow", "w", _contract_error(), [SECRET]
+    )
+    doc = _assistant()
+    failed = bulk_create._failed(doc, error)
+    assert len(failed.contract_issues) == 2
+    plain = bulk_create._failed(doc, ApplyError("t", "workflow", "w", "r"))
+    assert plain.contract_issues is None
+    assert "contract_issues" not in plain.model_dump(mode="json")
+    assert "contract_issues" in failed.model_dump(mode="json")

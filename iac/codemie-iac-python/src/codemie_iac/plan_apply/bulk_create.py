@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_serializer
 
 from ..credentials import CredentialRef
 from ..envelope import Document, DocumentKind
@@ -56,6 +56,7 @@ from .credentials import (
 from .errors import (
     PLATFORM_ERRORS,
     ApplyError,
+    ContractIssueReport,
     DeclinedCreateError,
     FieldError,
     PlatformRejectionError,
@@ -115,6 +116,14 @@ class FailedEntity(BaseModel):
     error_type: str
     reason: str
     structured_errors: list[FieldError] | None = None
+    contract_issues: list[ContractIssueReport] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_contract_issues(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if not data.get("contract_issues"):
+            data.pop("contract_issues", None)
+        return data
 
 
 class BulkCreateReport(BaseModel):
@@ -602,4 +611,5 @@ def _failed(document: Document, error: ApplyError) -> FailedEntity:
         error_type=error.error_type,
         reason=error.reason,
         structured_errors=getattr(error, "structured_errors", None),
+        contract_issues=getattr(error, "contract_issues", None),
     )

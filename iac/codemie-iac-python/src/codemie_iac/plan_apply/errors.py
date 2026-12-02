@@ -23,15 +23,21 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 import requests
 from codemie_sdk.exceptions import ApiError, CodeMieError
-from pydantic import BaseModel, ConfigDict
+from codemie_sdk.exceptions import ContractValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "PLATFORM_ERRORS",
     "ApplyError",
+    "ContractFindings",
+    "ContractIssueReport",
+    "ContractWarningReport",
     "FieldError",
     "PlatformRejectionError",
     "UnresolvableCredentialError",
     "UnresolvedReferenceError",
+    "contract_findings_from_result",
+    "contract_issues_from_error",
     "scrub",
 ]
 
@@ -129,25 +135,60 @@ def _fastapi_errors(detail: Any, secrets: Iterable[str]) -> list[FieldError]:
     return found
 
 
-def _backend_errors(error: Any, secrets: Iterable[str]) -> list[FieldError]:
-    """The backend envelope: ``{"error": {"message", "details", "help"}}``."""
+def _detail_item(item: Any, secrets: Iterable[str]) -> FieldError | None:
+    """One ``details.errors`` item of an opted-in save rejection."""
+    if not isinstance(item, dict) or not isinstance(item.get("message"), str):
+        return None
+    path = item.get("path") if isinstance(item.get("path"), str) else None
+    state = item.get("state_id") if isinstance(item.get("state_id"), str) else None
+    field = ": ".join(p for p in (state, path) if p) or _GENERAL
+    message = item["message"]
+    if isinstance(item.get("config_line"), int):
+        message = f"{message} (line {item['config_line']})"
+    return FieldError(field=scrub(field, secrets), message=scrub(message, secrets))
+
+
+def _backend_errors(
+    error: Any, secrets: Iterable[str], typed: bool = False
+) -> list[FieldError]:
+    """The backend envelope: ``{"error": {"message", "details", "help"}}``.
+
+    ``typed`` (the save asked for ``error_format=json``) also reads a dict
+    ``details``: each usable ``details.errors`` item becomes a field error;
+    with none, the outer message and ``details.message`` are kept.
+    """
     if not isinstance(error, dict) or not isinstance(error.get("message"), str):
         return []
     message = error["message"]
     details = error.get("details")
-    if isinstance(details, str) and details:
+    if typed and isinstance(details, dict):
+        items = details.get("errors")
+        found = (
+            [
+                e
+                for e in (_detail_item(i, secrets) for i in items or [])
+                if e is not None
+            ]
+            if isinstance(items, list)
+            else []
+        )
+        if found:
+            return found
+        if isinstance(details.get("message"), str) and details["message"]:
+            message = f"{message}: {details['message']}"
+    elif isinstance(details, str) and details:
         message = f"{message}: {details}"
     return [FieldError(field=_GENERAL, message=scrub(message, secrets))]
 
 
 def _parse_field_errors(
-    body: Any, secrets: Iterable[str] = ()
+    body: Any, secrets: Iterable[str] = (), typed: bool = False
 ) -> list[FieldError] | None:
     """Field errors as the backend sends them (secrets scrubbed); None when none."""
     if not isinstance(body, dict):
         return None
     parsed = _fastapi_errors(body.get("detail"), secrets) or _backend_errors(
-        body.get("error"), secrets
+        body.get("error"), secrets, typed
     )
     return parsed or None
 
@@ -162,6 +203,106 @@ def _status_and_body(cause: Exception) -> tuple[int | None, Any]:
         except ValueError:
             return response.status_code, None
     return getattr(cause, "status_code", None), getattr(cause, "response", None)
+
+
+class ContractIssueReport(BaseModel):
+    """One contract finding, copied from the SDK and scrubbed."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    state_id: str | None = None
+    path: str | None = None
+    config_path: str | None = None
+    config_line: int | None = None
+    outcome: str | None = None
+    message: str
+
+
+class ContractWarningReport(ContractIssueReport):
+    """A contract warning: an issue report that also carries its ``kind``."""
+
+    kind: str | None = None
+
+
+class ContractFindings(BaseModel):
+    """Warnings, truncation count and coverage of a successful save."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    warnings: list[ContractWarningReport] = Field(default_factory=list)
+    warnings_truncated: int = 0
+    coverage: dict[str, Any] | None = None
+
+    def is_empty(self) -> bool:
+        return not (self.warnings or self.warnings_truncated or self.coverage)
+
+
+def _opt_str(value: Any, secrets: Iterable[str]) -> str | None:
+    return scrub(value, secrets) if isinstance(value, str) else None
+
+
+def _issue_fields(issue: Any, secrets: Iterable[str]) -> dict[str, Any] | None:
+    message = getattr(issue, "message", None)
+    line = getattr(issue, "config_line", None)
+    return {
+        "state_id": _opt_str(getattr(issue, "state_id", None), secrets),
+        "path": _opt_str(getattr(issue, "path", None), secrets),
+        "config_path": _opt_str(getattr(issue, "config_path", None), secrets),
+        "config_line": line if isinstance(line, int) else None,
+        "outcome": _opt_str(getattr(issue, "outcome", None), secrets),
+        "message": scrub(message, secrets) if isinstance(message, str) else "",
+    }
+
+
+def _scrub_value(value: Any, secrets: Iterable[str]) -> Any:
+    if isinstance(value, str):
+        return scrub(value, secrets)
+    if isinstance(value, dict):
+        return {str(k): _scrub_value(v, secrets) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_scrub_value(v, secrets) for v in value]
+    return value
+
+
+def contract_issues_from_error(
+    exc: Any, secrets: Iterable[str] = ()
+) -> list[ContractIssueReport]:
+    """Scrubbed copies of the issues of a ``ContractValidationError``."""
+    secrets = tuple(secrets)
+    issues = getattr(exc, "errors", None)
+    if not isinstance(issues, list):
+        return []
+    return [ContractIssueReport(**_issue_fields(i, secrets)) for i in issues]
+
+
+def contract_findings_from_result(
+    result: Any, secrets: Iterable[str] = ()
+) -> ContractFindings:
+    """The ``contract_validation`` warnings, truncation and coverage of a
+    save response, scrubbed. Empty for any shape it does not recognise."""
+    try:
+        secrets = tuple(secrets)
+        raw = getattr(result, "warnings", None)
+        warnings = [
+            ContractWarningReport(
+                **_issue_fields(w, secrets),
+                kind=_opt_str(getattr(w, "kind", None), secrets),
+            )
+            for w in (raw if isinstance(raw, list) else [])
+            if getattr(w, "kind", None) == "contract_validation"
+        ]
+        truncated = getattr(result, "warnings_truncated", 0)
+        coverage = getattr(result, "coverage", None)
+        dumped = coverage.model_dump() if hasattr(coverage, "model_dump") else None
+        return ContractFindings(
+            warnings=warnings,
+            warnings_truncated=truncated
+            if isinstance(truncated, int) and not isinstance(truncated, bool)
+            else 0,
+            coverage=_scrub_value(dumped, secrets) if dumped else None,
+        )
+    except Exception:  # noqa: BLE001 - never fail a save over its report
+        return ContractFindings()
 
 
 class PlatformRejectionError(ApplyError):
@@ -180,12 +321,19 @@ class PlatformRejectionError(ApplyError):
         entity_name: str,
         cause: ApiError | requests.HTTPError,
         secrets: Iterable[str] = (),
+        typed_errors: bool = False,
     ):
         secrets = tuple(secrets)
-        self.status_code, body = _status_and_body(cause)
-        self.structured_errors: list[FieldError] | None = _parse_field_errors(
-            body, secrets
-        )
+        self.contract_issues: list[ContractIssueReport] | None = None
+        if isinstance(cause, ContractValidationError):
+            # Copy, then keep only the copies: the exception holds the
+            # response and request.
+            self.status_code = getattr(cause.response, "status_code", None)
+            self.structured_errors: list[FieldError] | None = None
+            self.contract_issues = contract_issues_from_error(cause, secrets) or None
+        else:
+            self.status_code, body = _status_and_body(cause)
+            self.structured_errors = _parse_field_errors(body, secrets, typed_errors)
         super().__init__(
             error_type, entity_kind, entity_name, scrub(str(cause), secrets)
         )
