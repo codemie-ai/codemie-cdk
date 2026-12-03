@@ -1,0 +1,24 @@
+# Integration: a webhook that runs a workflow. `resource_id` names the
+# workflow by kind and name; the apply step resolves it to the platform id.
+# `is_enabled` is a harmless plain value. The secret header value stays an
+# `env:` reference: a secret or unknown key never takes a plain value.
+---
+version: v1
+meta:
+  kind: integration
+  name: release-webhook
+spec:
+  project_name: my-project
+  alias: release-webhook
+  credential_type: Webhook
+  credential_values:
+    - key: is_enabled
+      value: true
+    - key: resource_id
+      resource:
+        kind: workflow
+        name: release-notes
+    - key: secure_header_name
+      value: X-Webhook-Token
+    - key: secure_header_value
+      ref: env:RELEASE_WEBHOOK_SECURE_HEADER_VALUE
