@@ -651,9 +651,10 @@ def _rejection_body():
     }
 
 
-def _real_workflow_service(monkeypatch, live=None):
+def _real_workflow_service(monkeypatch, live=None, saves=None):
     """The SDK's own service; only ``HTTPAdapter.send`` is replaced. GET
-    answers with ``live`` (or 404), anything else with the typed 400."""
+    answers with ``live`` (or 404), anything else with the typed 400, unless
+    ``saves`` maps the method to a ``(status, payload)`` to answer instead."""
     import requests
     from codemie_sdk.services.workflow import WorkflowService
 
@@ -665,7 +666,9 @@ def _real_workflow_service(monkeypatch, live=None):
         response.url = request.url
         response.request = request
         response.headers["Content-Type"] = "application/json"
-        if request.method == "GET" and live is not None:
+        if request.method in (saves or {}):
+            response.status_code, payload = saves[request.method]
+        elif request.method == "GET" and live is not None:
             response.status_code = 200
             payload = live
         else:

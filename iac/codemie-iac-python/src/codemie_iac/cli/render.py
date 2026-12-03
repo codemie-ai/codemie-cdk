@@ -42,6 +42,7 @@ __all__ = [
     "render_bulk_report",
     "render_error",
     "render_plan",
+    "write_text",
 ]
 
 
@@ -66,6 +67,17 @@ def _emit_json(payload: dict, status: ExitStatus, secrets: Iterable[str]) -> str
     return (
         json.dumps(_scrub_value(payload, tuple(secrets)), indent=2, default=str) + "\n"
     )
+
+
+def write_text(out: Any, text: str) -> None:
+    """Write ``text`` to ``out`` in one call, escaping what ``out`` cannot encode.
+
+    By the time a result is printed the platform has usually acted, so a
+    ``UnicodeEncodeError`` here must not look like a failed command. Not for
+    export, whose stdout is a document that escaping would corrupt.
+    """
+    encoding = getattr(out, "encoding", None) or "utf-8"
+    out.write(text.encode(encoding, errors="backslashreplace").decode(encoding))
 
 
 def _emit_text(lines: list[str], secrets: Iterable[str]) -> str:
