@@ -293,10 +293,9 @@ def _credential_findings(
     spec = document.spec
     findings: list[CannotCompare] = []
     entries = getattr(spec, "credential_values", None)
-    if entries:
-        findings.append(
-            _credential_finding("credential_values", [e.ref for e in entries], resolver)
-        )
+    pointers = [e.ref for e in entries or [] if hasattr(e, "ref")]
+    if pointers:
+        findings.append(_credential_finding("credential_values", pointers, resolver))
     nested = SimpleNamespace(
         mcp_servers=getattr(spec, "mcp_servers", None),
         workflow=getattr(spec, "workflow", None),

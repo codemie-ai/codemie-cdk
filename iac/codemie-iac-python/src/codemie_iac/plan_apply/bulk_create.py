@@ -289,6 +289,7 @@ def _integration_resolved(document: Document, ctx: ResolveContext) -> dict:
         "credential_values": [
             {"key": e.key, "value": ctx.credentials.resolve(e.ref).reveal()}
             for e in document.spec.credential_values
+            if hasattr(e, "ref")
         ]
     }
 
