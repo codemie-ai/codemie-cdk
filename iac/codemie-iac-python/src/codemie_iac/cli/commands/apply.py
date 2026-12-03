@@ -25,7 +25,12 @@ from ..documents import (
     single_document,
 )
 from ..exit_status import ExitStatus, exit_status_for
-from ..render import render_apply_result, render_bulk_report, render_error
+from ..render import (
+    render_apply_result,
+    render_bulk_report,
+    render_error,
+    write_text,
+)
 from ..target_config import ConfigError
 
 __all__ = ["apply_command"]
@@ -53,13 +58,14 @@ def _apply_directory(
     documents = [document for file in files for document in read_bundle(file)]
     report = BulkCreator(client, credentials=credentials).create_all(documents, project)
     status = ExitStatus.APPLY_FAILED if report.failed else ExitStatus.SUCCESS
-    out.write(
+    write_text(
+        out,
         render_bulk_report(
             report,
             json_output=json_output,
             status=status,
             secrets=credentials.revealed_values(),
-        )
+        ),
     )
     return status
 
@@ -78,13 +84,14 @@ def _apply_file(
     result = SingleEntityPlanner(client, credentials=credentials).apply(
         document, entity_id, project, update_credentials=update_credentials
     )
-    out.write(
+    write_text(
+        out,
         render_apply_result(
             result,
             json_output=json_output,
             status=ExitStatus.SUCCESS,
             secrets=credentials.revealed_values(),
-        )
+        ),
     )
     return ExitStatus.SUCCESS
 
@@ -124,12 +131,13 @@ def apply_command(
         )
     except Exception as exc:  # noqa: BLE001 - unmapped errors become APPLY_FAILED
         status = exit_status_for(exc, default=ExitStatus.APPLY_FAILED)
-        out.write(
+        write_text(
+            out,
             render_error(
                 exc,
                 json_output=json_output,
                 status=status,
                 secrets=credentials.revealed_values(),
-            )
+            ),
         )
         return status

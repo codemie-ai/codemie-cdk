@@ -33,7 +33,7 @@ returned, never stored.
 """
 
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -73,7 +73,13 @@ from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowUpdateReq
 from pydantic import BaseModel, ValidationError
 
 from ..envelope import Document, DocumentKind
-from .errors import ApplyError, DeclinedCreateError
+from ..specs.workflow import declares_save_time_contract
+from .errors import (
+    ApplyError,
+    ContractFindings,
+    DeclinedCreateError,
+    contract_findings_from_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +141,19 @@ def created_id(
                 type(exc).__name__,
             )
     return entity_id
+
+
+def save_findings(
+    document: Document, response: Any, secrets: Iterable[str] = ()
+) -> ContractFindings | None:
+    """Contract findings of a successful workflow save, or ``None``.
+
+    Only a workflow that declares a save-time contract key carries findings;
+    an empty or unreadable result is ``None`` so the output stays legacy."""
+    if not wants_typed_errors(document):
+        return None
+    found = contract_findings_from_result(response, secrets)
+    return None if found.is_empty() else found
 
 
 # --- shared helpers --------------------------------------------------------
@@ -227,6 +246,18 @@ def _workflow_body(document: Document, resolved: Resolved) -> dict:
 
 def _workflow_update_body(document: Document, resolved: Resolved, live: Any) -> dict:
     return _clear_omitted_icon(_workflow_body(document, resolved), live)
+
+
+def _workflow_call_options(document: Document) -> dict:
+    """Opted-in workflows ask the SDK for typed contract results and errors."""
+    return {"typed_errors": True} if declares_save_time_contract(document.spec) else {}
+
+
+def wants_typed_errors(document: Document) -> bool:
+    """Whether a rejection of this document is parsed as typed contract errors."""
+    return document.meta.kind is DocumentKind.WORKFLOW and (
+        declares_save_time_contract(document.spec)
+    )
 
 
 def _integration_body(document: Document, resolved: Resolved) -> dict:
@@ -410,10 +441,12 @@ def _make_adapter(
     adjust_update: Callable[[dict, frozenset[str] | None], dict] | None = None,
     check_response: Callable[[Any, Document], None] | None = None,
     check_create: Callable[[Any, Document], None] | None = None,
+    call_options: Callable[[Document], dict] | None = None,
 ) -> KindAdapter:
     def send(method, document, *args, check=check_response):
+        options = call_options(document) if call_options is not None else {}
         with _no_request_body_log():
-            response = method(*args)
+            response = method(*args, **options)
         if check is not None:
             check(response, document)
         return response
@@ -828,6 +861,7 @@ ADAPTERS: dict[DocumentKind, KindAdapter] = {
         update_cls=WorkflowUpdateRequest,
         create_method="create_workflow",
         update_body=_workflow_update_body,
+        call_options=_workflow_call_options,
     ),
     DocumentKind.CATEGORY: _make_adapter(
         service="categories",
