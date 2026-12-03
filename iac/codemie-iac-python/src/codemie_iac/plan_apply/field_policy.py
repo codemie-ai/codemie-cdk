@@ -80,7 +80,10 @@ _SKILL = _policy(
 )
 
 _WORKFLOW = _policy(
-    deny="id created_date update_date created_by display_name required_variables",
+    # headroom_config is response-only: the create and update requests do not
+    # accept it (SDK >= 0.1.727).
+    deny="id created_date update_date created_by display_name required_variables "
+    "headroom_config",
     comparable="project name description yaml_config mode shared icon_url start_hint",
 )
 
