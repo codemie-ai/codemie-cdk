@@ -16,6 +16,7 @@
 
 import base64
 import json
+import logging
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -137,6 +138,8 @@ def _fastapi_errors(detail: Any, secrets: Iterable[str]) -> list[FieldError]:
 
 _DIAGNOSTIC_LIMIT = 200
 
+logger = logging.getLogger(__name__)
+
 
 def _detail_item(item: Any, secrets: Iterable[str]) -> FieldError | None:
     """One ``details.errors`` item of an opted-in save rejection."""
@@ -152,10 +155,12 @@ def _detail_item(item: Any, secrets: Iterable[str]) -> FieldError | None:
     for key in ("outcome", "config_path"):
         value = item.get(key)
         if isinstance(value, str) and value:
-            message = f"{message} [{key}: {value[:_DIAGNOSTIC_LIMIT]}]"
+            # Scrub first, then cap: a cut must not leave a secret's prefix.
+            shown = scrub(value, secrets)[:_DIAGNOSTIC_LIMIT]
+            message = f"{message} [{key}: {shown}]"
     text = item.get("details")
     if isinstance(text, str) and text:
-        message = f"{message}: {text[:_DIAGNOSTIC_LIMIT]}"
+        message = f"{message}: {scrub(text, secrets)[:_DIAGNOSTIC_LIMIT]}"
     return FieldError(field=scrub(field, secrets), message=scrub(message, secrets))
 
 
@@ -313,7 +318,9 @@ def contract_findings_from_result(
             else 0,
             coverage=_scrub_value(dumped, secrets) if dumped else None,
         )
-    except Exception:  # noqa: BLE001 - never fail a save over its report
+    except (AttributeError, TypeError, ValueError):
+        # Never fail a save over its report, but do not hide an SDK shape change.
+        logger.warning("could not read contract findings", exc_info=True)
         return ContractFindings()
 
 

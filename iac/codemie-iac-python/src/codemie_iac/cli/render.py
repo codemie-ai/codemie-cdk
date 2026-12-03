@@ -77,7 +77,7 @@ def _val(value: Any) -> str:
 
 
 def _field_error_lines(errors: Any, indent: str = "  ") -> list[str]:
-    return [f"{indent}- {e.field}: {e.message}" for e in errors or []]
+    return [f"{indent}- {_plain(e.field)}: {_plain(e.message)}" for e in errors or []]
 
 
 CREDENTIALS_HINT = "credentials are not compared; use --update-credentials to rotate"
@@ -237,7 +237,7 @@ def render_bulk_report(
     failed = report.failed
     if failed is not None:
         lines.append(f"failed: {failed.kind.value}/{failed.name} [{failed.error_type}]")
-        lines.append(f"  reason: {failed.reason}")
+        lines.append(f"  reason: {_plain(failed.reason)}")
         lines += _field_error_lines(failed.structured_errors)
         lines += _issue_lines(failed.contract_issues)
         lines += _contract_lines(failed.contract)
@@ -283,13 +283,13 @@ def _error_lines(exc: BaseException, payload: dict) -> list[str]:
     if isinstance(exc, ApplyError):
         lines = [
             f"error: {payload['kind']}/{payload['name']} [{payload['error_type']}]",
-            f"  reason: {payload['reason']}",
+            f"  reason: {_plain(payload['reason'])}",
         ]
         lines += _field_error_lines(getattr(exc, "structured_errors", None))
         lines += _issue_lines(getattr(exc, "contract_issues", None))
         return lines + _contract_lines(getattr(exc, "contract", None))
     if payload["reason"]:
-        return [f"error: {payload['error_type']}: {payload['reason']}"]
+        return [f"error: {payload['error_type']}: {_plain(payload['reason'])}"]
     return [f"error: {payload['error_type']}"]
 
 

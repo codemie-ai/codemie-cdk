@@ -364,3 +364,36 @@ def test_failed_entity_copies_rejection_findings_and_omits_when_empty():
     )
     plain = bulk_create._failed(_assistant(), bare)
     assert "contract" not in plain.model_dump(mode="json")
+
+
+def test_typed_detail_text_cut_cannot_leave_a_secret_prefix():
+    error = _typed_rejection(
+        {
+            "errors": [
+                {
+                    "message": "m",
+                    "details": "x" * 190 + SECRET,
+                    "outcome": "o" * 190 + SECRET,
+                    "config_path": "p" * 190 + SECRET,
+                }
+            ]
+        }
+    )
+    message = error.structured_errors[0].message
+    assert SECRET[:4] not in message
+
+
+def test_contract_findings_logs_when_the_result_shape_breaks(caplog):
+    from codemie_iac.plan_apply.errors import contract_findings_from_result
+
+    class Coverage:
+        def model_dump(self):
+            raise TypeError("sdk changed")
+
+    class Broken:
+        warnings = []
+        coverage = Coverage()
+
+    with caplog.at_level("WARNING"):
+        assert contract_findings_from_result(Broken(), []).is_empty()
+    assert any(r.exc_info for r in caplog.records)

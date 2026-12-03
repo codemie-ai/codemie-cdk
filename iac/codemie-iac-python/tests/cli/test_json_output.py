@@ -299,3 +299,35 @@ def test_control_characters_in_coverage_are_escaped_in_text():
     assert '  coverage: {"uncovered_state_ids": ["a\\nb\\u001b[31mc\\u009b"]}' in (
         text.splitlines()
     )
+
+
+def test_control_characters_collapsed_in_reason_and_field_errors():
+    exc = PlatformRejectionError(
+        "platform_rejection",
+        "workflow",
+        "w",
+        ApiError(
+            "rejected",
+            status_code=400,
+            response={
+                "error": {
+                    "message": "m",
+                    "details": {
+                        "errors": [{"message": "bad\x1b[31m", "details": "x\x07\ny"}]
+                    },
+                }
+            },
+        ),
+        typed_errors=True,
+    )
+    exc.reason = "r\x1b[2J\nerror: fake"
+    for text in (
+        render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED),
+        render_error(
+            ValueError("x"), json_output=False, status=ExitStatus.APPLY_FAILED
+        ),
+    ):
+        assert not any(c in text for c in "\x1b\x07")
+    text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "\n  reason: r [2J error: fake" in text
+    assert "\nerror: fake" not in text
