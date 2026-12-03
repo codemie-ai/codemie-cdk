@@ -15,6 +15,8 @@
 
 """Failures are reported without leaking a secret."""
 
+from types import SimpleNamespace
+
 import pytest
 from codemie_sdk.exceptions import ApiError
 from pydantic import BaseModel
@@ -194,11 +196,26 @@ def test_typed_non_contract_rejection_maps_details_errors_to_field_errors():
             ]
         }
     )
-    assert len(error.structured_errors) == 1
-    item = error.structured_errors[0]
+    item, unread = error.structured_errors
     assert item.field == "s1: tools.0"
     assert "nope" in item.message and "line 12" in item.message
     assert SECRET not in f"{item}"
+    assert (unread.field, unread.message) == (
+        "(request)",
+        "2 more error(s) could not be read",
+    )
+
+
+def test_typed_rejection_with_no_readable_items_keeps_the_fallback():
+    error = _typed_rejection({"errors": ["junk", {"path": "p"}], "message": "inner"})
+    (only,) = error.structured_errors
+    assert only.field == "(request)"
+    assert "inner" in only.message and "could not be read" not in only.message
+
+
+def test_typed_rejection_with_all_items_readable_adds_no_count():
+    error = _typed_rejection({"errors": [{"message": "a"}, {"message": "b"}]})
+    assert [e.message for e in error.structured_errors] == ["a", "b"]
 
 
 def test_typed_detail_item_keeps_outcome_and_config_path_scrubbed_and_capped():
@@ -397,3 +414,62 @@ def test_contract_findings_logs_when_the_result_shape_breaks(caplog):
     with caplog.at_level("WARNING"):
         assert contract_findings_from_result(Broken(), []).is_empty()
     assert any(r.exc_info for r in caplog.records)
+
+
+def _issue(**kw):
+    from codemie_sdk.models.workflow_validation import ContractIssue
+
+    return ContractIssue(**kw)
+
+
+def _fields(issue, secrets=()):
+    from codemie_iac.plan_apply.errors import contract_issues_from_error
+
+    exc = SimpleNamespace(errors=[issue])
+    return contract_issues_from_error(exc, secrets)[0]
+
+
+def test_issue_report_reads_label_from_meta_and_keeps_details():
+    report = _fields(
+        _issue(message="m", meta={"label": "Lbl"}, details="why", id="e-1")
+    )
+    assert (report.label, report.details, report.message) == ("Lbl", "why", "m")
+
+
+def test_issue_report_details_that_are_not_strings_are_serialised():
+    assert _fields(_issue(message="m", details={"b": 1, "a": [2]})).details == (
+        '{"a": [2], "b": 1}'
+    )
+    assert _fields(_issue(message="m", details=7)).details == "7"
+    assert _fields(_issue(message="m", details="")).details is None
+
+
+def test_issue_report_scrubs_before_capping_label_and_details():
+    from codemie_iac.plan_apply.errors import _DIAGNOSTIC_LIMIT
+
+    pad = "x" * (_DIAGNOSTIC_LIMIT - 6)
+    report = _fields(
+        _issue(
+            message="m",
+            meta={"label": pad + SECRET},
+            details=pad + SECRET,
+        ),
+        [SECRET],
+    )
+    for value in (report.label, report.details):
+        assert len(value) <= _DIAGNOSTIC_LIMIT
+        assert SECRET not in value and SECRET[:4] not in value
+
+
+def test_issue_report_message_falls_back_to_label_then_id():
+    assert _fields(_issue(message=None, meta={"label": "Lbl"}, id="e")).message == "Lbl"
+    assert _fields(_issue(message=None, id="e-1")).message == "e-1"
+    assert _fields(_issue(message=None)).message == ""
+
+
+def test_long_label_without_message_is_capped_and_printed_once():
+    from codemie_iac.plan_apply.errors import _DIAGNOSTIC_LIMIT
+
+    report = _fields(_issue(message=None, meta={"label": "L" * 300}))
+    assert report.label == "L" * _DIAGNOSTIC_LIMIT
+    assert report.message == report.label

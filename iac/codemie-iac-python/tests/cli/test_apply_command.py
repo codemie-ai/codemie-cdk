@@ -608,3 +608,120 @@ def test_directory_contract_rejection_json_has_findings(tmp_path):
     failed = json.loads(text)["failed"]
     assert [w["state_id"] for w in failed["contract"]["warnings"]] == ["s2"]
     assert failed["contract"]["warnings_truncated"] == 3
+
+
+# --- a typed, non-contract rejection through the real SDK ----------------------
+
+
+_FIELD_LINES = [
+    "  - s1: assistant_id: Resource not found (line 7): "
+    "Assistant 'asst-x' does not exist",
+    "  - s2: tool_id: Resource not found (line 12): Tool 'tool-y' does not exist",
+]
+
+
+def _rejection_body():
+    return {
+        "error": {
+            "message": "Workflow Configuration error",
+            "details": {
+                "error_type": "resource_validation",
+                "message": "Configuration references unavailable resources",
+                "errors": [
+                    {
+                        "id": "e-1",
+                        "message": "Resource not found",
+                        "details": "Assistant 'asst-x' does not exist",
+                        "state_id": "s1",
+                        "path": "assistant_id",
+                        "config_line": 7,
+                    },
+                    {
+                        "id": "e-2",
+                        "message": "Resource not found",
+                        "details": "Tool 'tool-y' does not exist",
+                        "state_id": "s2",
+                        "path": "tool_id",
+                        "config_line": 12,
+                    },
+                ],
+            },
+            "help": "",
+        }
+    }
+
+
+def _real_workflow_service(monkeypatch, live=None):
+    """The SDK's own service; only ``HTTPAdapter.send`` is replaced. GET
+    answers with ``live`` (or 404), anything else with the typed 400."""
+    import requests
+    from codemie_sdk.services.workflow import WorkflowService
+
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        sent.append(request)
+        response = requests.Response()
+        response.url = request.url
+        response.request = request
+        response.headers["Content-Type"] = "application/json"
+        if request.method == "GET" and live is not None:
+            response.status_code = 200
+            payload = live
+        else:
+            response.status_code = 404 if request.method == "GET" else 400
+            payload = _rejection_body()
+        response._content = json.dumps(payload).encode()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    return WorkflowService("https://codemie.example.com", "token"), sent
+
+
+def test_typed_non_contract_rejection_through_the_real_workflow_service(
+    tmp_path, monkeypatch
+):
+    """Only the transport is replaced: the request and the error are the SDK's."""
+    service, sent = _real_workflow_service(monkeypatch)
+    status, text = _wf_run(
+        tmp_path, FakeClient(workflows=service), save_validation="strict"
+    )
+
+    (request,) = sent
+    assert request.method == "POST"
+    assert request.url == "https://codemie.example.com/v1/workflows?error_format=json"
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    assert lines[0] == "error: workflow/wf [platform_rejection]"
+    assert lines[2:] == _FIELD_LINES
+
+
+def test_typed_non_contract_rejection_on_update_through_the_real_workflow_service(
+    tmp_path, monkeypatch
+):
+    from tests.plan_apply.test_single_entity_apply import _contract_wf
+
+    live = {
+        "id": "wf-1",
+        "project": "proj",
+        "name": "wf",
+        "description": "old description",
+        "mode": "Sequential",
+        "yaml_config": "states: []",
+    }
+    service, sent = _real_workflow_service(monkeypatch, live=live)
+    status, text = _run(
+        _write(tmp_path / "w.yaml", _contract_wf(save_validation="strict")),
+        "wf-1",
+        FakeClient(workflows=service),
+    )
+
+    put = [r for r in sent if r.method == "PUT"]
+    assert [r.method for r in sent][-1] == "PUT" and len(put) == 1
+    assert put[0].url == (
+        "https://codemie.example.com/v1/workflows/wf-1?error_format=json"
+    )
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    assert lines[0] == "error: workflow/wf [platform_rejection]"
+    assert lines[2:] == _FIELD_LINES

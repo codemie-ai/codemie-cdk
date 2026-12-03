@@ -331,3 +331,70 @@ def test_control_characters_collapsed_in_reason_and_field_errors():
     text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
     assert "\n  reason: r [2J error: fake" in text
     assert "\nerror: fake" not in text
+
+
+def _issue_error(*issues):
+    from codemie_iac.plan_apply.errors import PlatformRejectionError
+
+    exc = PlatformRejectionError.__new__(PlatformRejectionError)
+    exc.error_type, exc.entity_kind, exc.entity_name = (
+        "platform_rejection",
+        "workflow",
+        "w",
+    )
+    exc.reason, exc.structured_errors, exc.contract = "r", None, None
+    exc.contract_issues = list(issues)
+    return exc
+
+
+def test_issues_differing_only_in_label_or_details_print_different_lines():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+
+    base = {"state_id": "s", "path": "p", "message": "m"}
+    exc = _issue_error(
+        ContractIssueReport(**base, label="A", details="one"),
+        ContractIssueReport(**base, label="B", details="two"),
+    )
+    text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "  error: s p m (A): one" in text
+    assert "  error: s p m (B): two" in text
+    data = json.loads(
+        render_error(exc, json_output=True, status=ExitStatus.APPLY_FAILED)
+    )
+    assert [(i["label"], i["details"]) for i in data["contract_issues"]] == [
+        ("A", "one"),
+        ("B", "two"),
+    ]
+
+
+def test_issue_label_equal_to_message_is_not_printed_twice():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+
+    exc = _issue_error(ContractIssueReport(message="Lbl", label="Lbl"))
+    text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "  error: Lbl\n" in text and "(Lbl)" not in text
+
+
+def test_issue_label_and_details_control_characters_are_collapsed():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+
+    exc = _issue_error(
+        ContractIssueReport(message="m", label="a\nb\x1b[31m", details="c\x9bd\r\ne")
+    )
+    text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "  error: m (a b [31m): c d e\n" in text
+    assert "\x1b" not in text and "\x9b" not in text
+
+
+def test_warning_inherits_label_and_details():
+    from codemie_iac.plan_apply.errors import ContractFindings, ContractWarningReport
+
+    found = ContractFindings(
+        warnings=[ContractWarningReport(message="m", label="L", details="d")]
+    )
+    text = render_apply_result(
+        ApplyResult(id="i", created=True, contract=found),
+        json_output=False,
+        status=ExitStatus.SUCCESS,
+    )
+    assert "  warning: m (L): d" in text

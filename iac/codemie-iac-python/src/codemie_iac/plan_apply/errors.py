@@ -179,16 +179,19 @@ def _backend_errors(
     details = error.get("details")
     if typed and isinstance(details, dict):
         items = details.get("errors")
-        found = (
-            [
-                e
-                for e in (_detail_item(i, secrets) for i in items or [])
-                if e is not None
-            ]
-            if isinstance(items, list)
-            else []
+        read = (
+            [_detail_item(i, secrets) for i in items] if isinstance(items, list) else []
         )
+        found = [e for e in read if e is not None]
         if found:
+            unread = len(read) - len(found)
+            if unread:
+                found.append(
+                    FieldError(
+                        field=_GENERAL,
+                        message=f"{unread} more error(s) could not be read",
+                    )
+                )
             return found
         if isinstance(details.get("message"), str) and details["message"]:
             message = f"{message}: {details['message']}"
@@ -232,6 +235,8 @@ class ContractIssueReport(BaseModel):
     config_line: int | None = None
     outcome: str | None = None
     message: str
+    label: str | None = None
+    details: str | None = None
 
 
 class ContractWarningReport(ContractIssueReport):
@@ -257,16 +262,35 @@ def _opt_str(value: Any, secrets: Iterable[str]) -> str | None:
     return scrub(value, secrets) if isinstance(value, str) else None
 
 
+def _capped(value: Any, secrets: Iterable[str]) -> str | None:
+    """Scrub, then cap: a cut must not leave a secret's prefix."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        value = json.dumps(value, default=str, sort_keys=True)
+    return scrub(value, secrets)[:_DIAGNOSTIC_LIMIT]
+
+
 def _issue_fields(issue: Any, secrets: Iterable[str]) -> dict[str, Any] | None:
     message = getattr(issue, "message", None)
     line = getattr(issue, "config_line", None)
+    label = getattr(getattr(issue, "meta", None), "label", None)
+    label = _capped(label, secrets) if isinstance(label, str) else None
+    issue_id = getattr(issue, "id", None)
+    if not isinstance(message, str) or not message:
+        # No message: show the label, then the id, rather than an empty error.
+        message = label or (
+            scrub(issue_id, secrets) if isinstance(issue_id, str) else ""
+        )
     return {
         "state_id": _opt_str(getattr(issue, "state_id", None), secrets),
         "path": _opt_str(getattr(issue, "path", None), secrets),
         "config_path": _opt_str(getattr(issue, "config_path", None), secrets),
         "config_line": line if isinstance(line, int) else None,
         "outcome": _opt_str(getattr(issue, "outcome", None), secrets),
-        "message": scrub(message, secrets) if isinstance(message, str) else "",
+        "message": scrub(message, secrets),
+        "label": label,
+        "details": _capped(getattr(issue, "details", None), secrets),
     }
 
 

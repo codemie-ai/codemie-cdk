@@ -134,7 +134,13 @@ def _issue_parts(issue: Any, with_config: bool) -> list[str]:
         parts.append(f"({_plain(issue.config_path)}{line})")
     if issue.outcome:
         parts.append(f"[{_plain(issue.outcome)}]")
-    parts.append(_plain(issue.message))
+    text = _plain(issue.message)
+    label = _plain(issue.label) if issue.label else ""
+    if label and label != text:
+        text = f"{text} ({label})"
+    if issue.details:
+        text = f"{text}: {_plain(issue.details)}"
+    parts.append(text)
     return parts
 
 
