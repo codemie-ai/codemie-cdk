@@ -61,8 +61,5 @@ def test_deliberate_gaps_in_project_tables():
 
 
 def test_edge_extractors_cover_every_kind_that_references_others():
-    # Categories and integrations reference nothing.
-    assert set(ordering.EDGE_EXTRACTORS) == ALL_KINDS - {
-        DocumentKind.CATEGORY,
-        DocumentKind.INTEGRATION,
-    }
+    # Categories reference nothing.
+    assert set(ordering.EDGE_EXTRACTORS) == ALL_KINDS - {DocumentKind.CATEGORY}

@@ -48,6 +48,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..credentials import CredentialRef
 from ..envelope import Document, DocumentKind
+from ..specs.integration import PointerEntry, ResourceEntry
 from .credentials import (
     MCP_REF_FIELDS,
     EnvCredentialResolver,
@@ -284,12 +285,23 @@ def _assistant_resolved(document: Document, ctx: ResolveContext) -> dict:
     return resolved
 
 
+def _entry_value(entry: Any, ctx: ResolveContext) -> Any:
+    """The value to send for one entry: env secret, plain value or resource id."""
+    if isinstance(entry, PointerEntry):
+        return ctx.credentials.resolve(entry.ref).reveal()
+    if isinstance(entry, ResourceEntry):
+        refs = entry.resource
+        if isinstance(refs, list):
+            return [ctx.ref(DocumentKind(r.kind), r.name).id for r in refs]
+        return ctx.ref(DocumentKind(refs.kind), refs.name).id
+    return entry.value
+
+
 def _integration_resolved(document: Document, ctx: ResolveContext) -> dict:
     return {
         "credential_values": [
-            {"key": e.key, "value": ctx.credentials.resolve(e.ref).reveal()}
+            {"key": e.key, "value": _entry_value(e, ctx)}
             for e in document.spec.credential_values
-            if hasattr(e, "ref")
         ]
     }
 

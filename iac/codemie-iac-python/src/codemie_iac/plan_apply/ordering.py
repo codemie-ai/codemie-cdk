@@ -20,6 +20,7 @@ references to entities outside it are resolved by a live lookup elsewhere.
 from collections.abc import Callable, Iterable, Iterator
 
 from ..envelope import Document, DocumentKind
+from ..specs.integration import ResourceEntry
 from .errors import ApplyError
 
 __all__ = ["EDGE_EXTRACTORS", "DependencyGraph", "value_edges"]
@@ -99,11 +100,21 @@ def _datasource_edges(doc: Document) -> Iterator[Edge]:
         yield DocumentKind.INTEGRATION, doc.spec.setting_id
 
 
+def _integration_edges(doc: Document) -> Iterator[Edge]:
+    for entry in doc.spec.credential_values:
+        if not isinstance(entry, ResourceEntry):
+            continue
+        refs = entry.resource if isinstance(entry.resource, list) else [entry.resource]
+        for ref in refs:
+            yield DocumentKind(ref.kind), ref.name
+
+
 EDGE_EXTRACTORS: dict[DocumentKind, Callable[[Document], Iterable[Edge]]] = {
     DocumentKind.ASSISTANT: _assistant_edges,
     DocumentKind.SKILL: _skill_edges,
     DocumentKind.WORKFLOW: _workflow_edges,
     DocumentKind.DATASOURCE: _datasource_edges,
+    DocumentKind.INTEGRATION: _integration_edges,
 }
 
 
