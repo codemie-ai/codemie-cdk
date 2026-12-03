@@ -25,7 +25,11 @@ from codemie_sdk.models.integration import (
 from codemie_sdk.models.skill import SkillCreateRequest
 
 from codemie_iac.credentials import CredentialRef
-from codemie_iac.specs.integration import IntegrationSpec, CredentialRefEntry
+from codemie_iac.specs.integration import (
+    IntegrationSpec,
+    CredentialRefEntry,
+    PointerEntry,
+)
 from codemie_iac.specs.skill import SkillSpec
 from codemie_iac.specs.category import CategorySpec
 
@@ -127,7 +131,7 @@ def test_integration_spec_from_entity_never_reads_credential_value():
     )
     spec = IntegrationSpec.from_entity(integration)
     assert spec.credential_values == [
-        CredentialRefEntry(
+        PointerEntry(
             key="api_token",
             ref=CredentialRef.from_entity("fe-confluence-prod", "api_token"),
         )
