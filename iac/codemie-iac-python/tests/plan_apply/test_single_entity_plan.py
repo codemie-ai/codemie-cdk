@@ -651,7 +651,6 @@ def test_added_sensitive_variable_is_a_difference():
 
 
 def test_plain_entry_compare_distinguishes_bool_from_int():
-
     from codemie_iac.plan_apply.single_apply import _entry_findings
 
     document = SimpleNamespace(
