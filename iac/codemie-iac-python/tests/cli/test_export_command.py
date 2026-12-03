@@ -15,6 +15,7 @@
 import io
 
 import requests
+import yaml
 
 from codemie_iac.cli.commands.export import export_command
 from codemie_iac.cli.exit_status import ExitStatus
@@ -23,7 +24,13 @@ from codemie_iac.envelope import Bundle, Document
 from codemie_iac.serializer import to_yaml
 from types import SimpleNamespace
 
-from tests.plan_apply.fakes import FakeCategories, FakeClient, FakeExport
+from tests.plan_apply.fakes import (
+    FakeAssistants,
+    FakeCategories,
+    FakeClient,
+    FakeExport,
+    FakeWorkflows,
+)
 
 CATEGORY = {
     "version": "v1",
@@ -163,3 +170,141 @@ def test_id_or_alias_is_required_and_exclusive():
     assert main(["export", "category"]) == int(ExitStatus.CONFIG_ERROR)
     both = ["export", "category", "--id", "x", "--alias", "y"]
     assert main(both) == int(ExitStatus.CONFIG_ERROR)
+
+
+# --- integration entries ----------------------------------------------------
+
+
+def _raw_integration(credential_type, entries, alias="hook"):
+    return {
+        "version": "v1",
+        "meta": {"kind": "integration", "name": alias},
+        "spec": {
+            "alias": alias,
+            "credential_type": credential_type,
+            "credential_values": entries,
+        },
+    }
+
+
+def _export_integration(raw, **services):
+    client = FakeClient(export=FakeExport({("integration", "i1"): raw}), **services)
+    out, err = io.StringIO(), io.StringIO()
+    status = export_command(
+        "integration", "i1", None, project="p", client=client, out=out, err=err
+    )
+    return status, out.getvalue(), err.getvalue()
+
+
+def _entries(text):
+    loaded = yaml.safe_load(text)
+    document = loaded["documents"][0] if "documents" in loaded else loaded
+    return document["spec"]["credential_values"]
+
+
+def _workflows(**by_id):
+    return FakeWorkflows(by_id=by_id)
+
+
+def test_webhook_plain_and_resource_entries_round_trip():
+    raw = _raw_integration(
+        "Webhook",
+        [
+            {"key": "webhook_id", "value": "w-1"},
+            {"key": "is_enabled", "value": True},
+            {"key": "resource_type", "value": "workflow"},
+            {"key": "resource_id", "value": "wf-9"},
+        ],
+    )
+    status, text, err = _export_integration(
+        raw, workflows=_workflows(**{"wf-9": SimpleNamespace(id="wf-9", name="flow")})
+    )
+    assert status == ExitStatus.SUCCESS, err
+    assert _entries(text) == [
+        {"key": "webhook_id", "value": "w-1"},
+        {"key": "is_enabled", "value": True},
+        {"key": "resource_type", "value": "workflow"},
+        {"key": "resource_id", "resource": {"kind": "workflow", "name": "flow"}},
+    ]
+
+
+def test_ms_teams_list_of_assistants_by_name():
+    raw = _raw_integration(
+        "MSTeams", [{"key": "assistant_ids", "value": ["a-1", "a-2"]}], alias="teams"
+    )
+    assistants = FakeAssistants(
+        by_id={
+            "a-1": SimpleNamespace(id="a-1", name="one"),
+            "a-2": SimpleNamespace(id="a-2", name="two"),
+        }
+    )
+    status, text, _ = _export_integration(raw, assistants=assistants)
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [
+        {
+            "key": "assistant_ids",
+            "resource": [
+                {"kind": "assistant", "name": "one"},
+                {"kind": "assistant", "name": "two"},
+            ],
+        }
+    ]
+
+
+def test_secret_unknown_and_masked_keys_become_pointers_in_order():
+    raw = _raw_integration(
+        "Webhook",
+        [
+            {"key": "gitlab_webhook_token", "value": "clear-token-123"},
+            {"key": "webhook_id", "value": "w-1"},
+            {"key": "mystery_key", "value": "clear-mystery"},
+            {"key": "secure_header_value", "value": "************"},
+        ],
+    )
+    status, text, _ = _export_integration(raw)
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [
+        {"key": "gitlab_webhook_token", "ref": "env:HOOK_GITLAB_WEBHOOK_TOKEN"},
+        {"key": "webhook_id", "value": "w-1"},
+        {"key": "mystery_key", "ref": "env:HOOK_MYSTERY_KEY"},
+        {"key": "secure_header_value", "ref": "env:HOOK_SECURE_HEADER_VALUE"},
+    ]
+    assert "clear-" not in text
+
+
+def test_deleted_resource_is_a_pointer_and_a_warning():
+    raw = _raw_integration(
+        "Scheduler",
+        [
+            {"key": "resource_type", "value": "assistant"},
+            {"key": "resource_id", "value": "gone"},
+        ],
+        alias="sched",
+    )
+    status, text, err = _export_integration(raw, assistants=FakeAssistants(by_id={}))
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text)[1] == {"key": "resource_id", "ref": "env:SCHED_RESOURCE_ID"}
+    assert "warning" in err and "resource_id" in err and "sched" in err
+    assert "gone" not in text
+
+
+def test_non_404_lookup_error_fails_and_names_the_entry():
+    raw = _raw_integration(
+        "Webhook",
+        [
+            {"key": "resource_type", "value": "workflow"},
+            {"key": "resource_id", "value": "wf-9"},
+        ],
+    )
+    boom = requests.HTTPError("500 Server Error")
+    status, text, err = _export_integration(raw, workflows=_workflows(**{"wf-9": boom}))
+    assert status == ExitStatus.APPLY_FAILED
+    assert text == ""
+    assert "resource_id" in err and "warning" not in err
+
+
+def test_pointer_only_integration_is_unchanged():
+    status, text, err = _export_integration(INTEGRATION)
+    assert status == ExitStatus.SUCCESS
+    assert err == ""
+    assert _entries(text) == [{"key": "token", "ref": "env:JIRA_TOKEN"}]
