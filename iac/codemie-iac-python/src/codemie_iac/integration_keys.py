@@ -13,6 +13,7 @@
 # limitations under the License.
 """The single place that decides what kind an integration credential value is."""
 
+import re
 from typing import Any, Literal
 
 from codemie_sdk import RESOURCE_KEYS, is_secret_key
@@ -26,6 +27,14 @@ def is_masked(value: Any) -> bool:
     return isinstance(value, str) and value != "" and set(value) == {"*"}
 
 
+_URL_USERINFO = re.compile(r"://[^/@\s]+:[^/@\s]+@")
+
+
+def has_url_userinfo(value: Any) -> bool:
+    """True for text holding a URL with embedded ``user:password@`` credentials."""
+    return isinstance(value, str) and _URL_USERINFO.search(value) is not None
+
+
 def classify(credential_type: CredentialTypes, key: str, value: Any) -> EntryKind:
     """Classify one credential entry of an integration.
 
@@ -37,6 +46,6 @@ def classify(credential_type: CredentialTypes, key: str, value: Any) -> EntryKin
         return "masked"
     if key in RESOURCE_KEYS.get(credential_type, frozenset()):
         return "resource"
-    if is_secret_key(credential_type, key):
+    if is_secret_key(credential_type, key) or has_url_userinfo(value):
         return "secret"
     return "plain"

@@ -36,7 +36,11 @@ from codemie_iac.plan_apply.single_apply import (
 from .fakes import FakeAssistants, FakeClient, FakeDatasources
 from codemie_iac.specs.assistant import AssistantSpec, PromptVariableSpec
 from codemie_iac.specs.datasource import DatasourceSpec
-from codemie_iac.specs.integration import CredentialRefEntry, IntegrationSpec
+from codemie_iac.specs.integration import (
+    CredentialRefEntry,
+    IntegrationSpec,
+    ValueEntry,
+)
 
 SECRET = "s3cr3t-token-value"
 
@@ -644,3 +648,16 @@ def test_unchanged_plain_variable_next_to_a_sensitive_one_is_not_a_difference():
 def test_added_sensitive_variable_is_a_difference():
     result = _run(_sensitive_doc(), _live_assistant(prompt_variables=[]))
     assert Difference in [type(r) for r in result]
+
+
+def test_plain_entry_compare_distinguishes_bool_from_int():
+
+    from codemie_iac.plan_apply.single_apply import _entry_findings
+
+    document = SimpleNamespace(
+        spec=SimpleNamespace(
+            credential_values=[ValueEntry(key="is_enabled", value=True)]
+        )
+    )
+    live = {"credential_values": ["junk", {"key": "is_enabled", "value": 1}]}
+    assert len(_entry_findings(document, live, None)) == 1

@@ -354,7 +354,7 @@ def _resource_finding(
 def _plain_finding(entry: Any, live_value: Any) -> Difference | CannotCompare | None:
     if is_masked(live_value):
         return _entry_not_compared(entry.key, "live value is masked")
-    if entry.value == live_value:
+    if entry.value == live_value and type(entry.value) is type(live_value):
         return None
     return _entry_difference(entry.key, entry.value, live_value)
 
@@ -378,7 +378,9 @@ def _entry_findings(
     live_entries = live_view.get(_ENTRIES)
     if not entries or live_entries is None:
         return []
-    live_values = {e.get("key"): e.get("value") for e in live_entries}
+    live_values = {
+        e.get("key"): e.get("value") for e in live_entries if isinstance(e, dict)
+    }
     found = (_entry_finding(e, live_values, ctx) for e in entries)
     return [f for f in found if f is not None]
 

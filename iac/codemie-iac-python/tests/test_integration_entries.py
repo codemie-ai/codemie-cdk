@@ -179,3 +179,14 @@ def test_schema_generation_exposes_entry_members():
     defs = document_json_schema()["$defs"]
     for name in ("PointerEntry", "ValueEntry", "ResourceEntry"):
         assert name in defs
+
+
+def test_url_with_embedded_credentials_is_rejected_and_hidden():
+    url = f"https://user:{SECRET}@host.example.com"
+    err = _fail(CredentialTypes.JIRA, [{"key": "url", "value": url}])
+    _assert_no_leak(err)
+
+
+def test_list_plain_value_loads():
+    spec = _spec(CredentialTypes.WEBHOOK, [{"key": "webhook_id", "value": ["a", "b"]}])
+    assert spec.credential_values[0].value == ["a", "b"]

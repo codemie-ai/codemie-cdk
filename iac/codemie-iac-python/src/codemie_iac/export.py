@@ -108,6 +108,8 @@ def _resource_entry(
     kind = _resource_kind(spec)
     value = entry["value"]
     ids = value if isinstance(value, list) else [value]
+    if not ids or any(i in (None, "") for i in ids):
+        return _pointer(spec, key)
     names = [
         _lookup_name(client, spec, key, kind, i) if kind is not None else None
         for i in ids
@@ -123,6 +125,8 @@ def _resource_entry(
 
 
 def _is_scalar(value: Any) -> bool:
+    if isinstance(value, list):
+        return all(_is_scalar(v) for v in value)
     return isinstance(value, str | int | float | bool)
 
 

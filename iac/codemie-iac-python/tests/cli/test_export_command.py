@@ -308,3 +308,27 @@ def test_pointer_only_integration_is_unchanged():
     assert status == ExitStatus.SUCCESS
     assert err == ""
     assert _entries(text) == [{"key": "token", "ref": "env:JIRA_TOKEN"}]
+
+
+def test_url_with_userinfo_is_exported_as_a_pointer():
+    raw = _raw_integration(
+        "Jira", [{"key": "url", "value": "https://u:clear-pw@host.example.com"}]
+    )
+    status, text, _ = _export_integration(raw)
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [{"key": "url", "ref": "env:HOOK_URL"}]
+    assert "clear-pw" not in text
+
+
+def test_list_plain_value_keeps_its_kind_on_export():
+    raw = _raw_integration("Webhook", [{"key": "webhook_id", "value": ["a", "b"]}])
+    status, text, _ = _export_integration(raw)
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [{"key": "webhook_id", "value": ["a", "b"]}]
+
+
+def test_empty_assistant_id_list_is_exported_as_a_pointer():
+    raw = _raw_integration("MSTeams", [{"key": "assistant_ids", "value": []}])
+    status, text, _ = _export_integration(raw)
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [{"key": "assistant_ids", "ref": "env:HOOK_ASSISTANT_IDS"}]

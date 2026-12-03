@@ -68,7 +68,7 @@ class ValueEntry(BaseModel):
     model_config = _ENTRY_CONFIG
 
     key: str
-    value: str | int | float | bool
+    value: str | int | float | bool | list[str | int | float | bool]
 
 
 class ResourceEntry(BaseModel):
