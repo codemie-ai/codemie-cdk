@@ -52,11 +52,15 @@ def export_command(
     try:
         if entity_id is None:
             entity_id = find_entity_id(client, project, kind, alias or "")
-        text = to_yaml(Bundle([export_document(client, kind, entity_id)]))
+        warnings: list[str] = []
+        document = export_document(client, kind, entity_id, warnings)
+        text = to_yaml(Bundle([document]))
         if out_path:
             Path(out_path).write_text(text, encoding="utf-8")
         else:
             out.write(text)
+        for warning in warnings:
+            (err or sys.stderr).write(f"warning: {warning}\n")
     except Exception as exc:  # noqa: BLE001 - unmapped errors become APPLY_FAILED
         status = exit_status_for(exc, default=ExitStatus.APPLY_FAILED)
         (err or sys.stderr).write(render_error(exc, json_output=False, status=status))

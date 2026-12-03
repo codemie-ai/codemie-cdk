@@ -132,6 +132,50 @@ credential_key)`. That function never reads the real secret value — only the
 identifier and the key — so the same two inputs always produce the same
 reference. See the Integration example below for it in context.
 
+### Integration entry forms
+
+Each entry of `credential_values` sets exactly one of three forms next to its `key`:
+
+| Form | Use for | Example |
+|---|---|---|
+| `ref` (pointer) | A secret: read from an environment variable at apply time | `ref: env:JIRA_PROD_TOKEN` |
+| `value` (plain) | A harmless setting, such as `url` or `is_enabled` | `value: true` |
+| `resource` | A platform resource named by `kind` (`assistant`, `workflow`, `datasource`) and `name` | `resource: {kind: workflow, name: release-notes}` |
+
+Rules:
+
+- A secret key, or a key the package does not know, takes only `ref`. A plain
+  `value` is accepted only for a known harmless key.
+- `resource` is only for the keys that hold a resource id: `resource_id` of
+  Webhook and Scheduler integrations, and `assistant_ids` of MSTeams.
+- MSTeams `assistant_ids` also takes a list of assistants:
+  `resource: [{kind: assistant, name: a}, {kind: assistant, name: b}]`. A list is
+  accepted for no other key, and its members must all be assistants.
+- A value made only of asterisks is the platform's mask for a hidden secret. It
+  is exported as a `ref` and cannot be written as a `value`.
+- An entry with two forms, or none, is rejected. Error messages name the
+  integration and key, never the value.
+
+The JSON Schema (`document_json_schema()`) is generated from the models, so it
+lists the three entry forms (`PointerEntry`, `ValueEntry`, `ResourceEntry`).
+See `examples/simple/integration_webhook.yaml` for a webhook that names a workflow.
+
+### Temporary SDK dependency
+
+`pyproject.toml` currently pins `codemie-sdk-python` as a relative path
+dependency on a local `codemie-sdk` checkout, which must sit beside this
+repository. This is temporary: the draft PR must not be marked ready or
+released until it is replaced. To restore it, put back an exact pin on the
+released SDK version that carries `SECRET_KEYS`, `is_secret_key`,
+`RESOURCE_KEYS` and `ResourceRef`:
+
+```toml
+codemie-sdk-python = "<released SDK version>"
+```
+
+in `pyproject.toml` (replacing the path entry), regenerate `poetry.lock`, then
+rerun the test suite.
+
 ### Finding things by name inside a bundle
 
 ```python
@@ -228,6 +272,10 @@ doc = Document(
 )
 print(to_yaml(Bundle([doc])))
 ```
+
+`from_entity` keeps every entry as a `ref` pointer, so a round trip never reads
+or writes a plain value; change a harmless entry to `value` by hand (see
+"Integration entry forms").
 
 **A credential `key` must be the platform's own setting name.** The package
 does not check keys: an unknown key is stored as written, and the platform then

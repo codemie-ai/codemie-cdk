@@ -63,6 +63,27 @@ class FakeService:
         return [c for c in self.calls if c.method == method]
 
 
+def http_404() -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = 404
+    return requests.HTTPError("404 Not Found", response=response)
+
+
+class _ById:
+    """``get`` answering from ``responses["by_id"]`` (id -> object or exception)
+    when given; an id that is not in it is a 404. Otherwise the canned ``get``."""
+
+    def _get(self, method, entity_id):
+        by_id = self.responses.get("by_id")
+        if by_id is None:
+            return self._call(method, entity_id)
+        self.calls.append(Call(method, (entity_id,), {}))
+        found = by_id.get(entity_id, http_404())
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+
 class _Listing:
     """``list`` with the real SDK signature: a wrong keyword is a TypeError, as
     it would be against the SDK. The configured ``items`` come back on page 0,
@@ -73,7 +94,7 @@ class _Listing:
         return list(self.responses.get("items", [])) if page == 0 else []
 
 
-class FakeAssistants(_Listing, FakeService):
+class FakeAssistants(_ById, _Listing, FakeService):
     DEFAULTS = {
         "create": SimpleNamespace(message="ok", assistant_id="asst-1"),
         "update": SimpleNamespace(message="ok", validation=None),
@@ -99,7 +120,7 @@ class FakeAssistants(_Listing, FakeService):
         return self._call("update", assistant_id, request)
 
     def get(self, assistant_id):
-        return self._call("get", assistant_id)
+        return self._get("get", assistant_id)
 
 
 class FakeSkills(_Listing, FakeService):
@@ -126,7 +147,7 @@ class FakeSkills(_Listing, FakeService):
         return self._call("list_categories")
 
 
-class FakeWorkflows(_Listing, FakeService):
+class FakeWorkflows(_ById, _Listing, FakeService):
     DEFAULTS = {
         "create_workflow": {"id": "wf-1"},
         "update": {"id": "wf-1"},
@@ -140,7 +161,7 @@ class FakeWorkflows(_Listing, FakeService):
         return self._call("update", workflow_id, request)
 
     def get(self, workflow_id):
-        return self._call("get", workflow_id)
+        return self._get("get", workflow_id)
 
     def list(
         self, page=0, per_page=10, projects=None, filters=None, filter_by_user=False
@@ -148,7 +169,7 @@ class FakeWorkflows(_Listing, FakeService):
         return self._page(page, projects=projects)
 
 
-class FakeDatasources(_Listing, FakeService):
+class FakeDatasources(_ById, _Listing, FakeService):
     # The real datasource create/update responses carry no entity id.
     DEFAULTS = {
         "create": {"message": "indexing started"},
@@ -176,7 +197,7 @@ class FakeDatasources(_Listing, FakeService):
         return self._call("update", datasource_id, request, files=files)
 
     def get(self, datasource_id):
-        return self._call("get", datasource_id)
+        return self._get("get", datasource_id)
 
     def list(
         self,
