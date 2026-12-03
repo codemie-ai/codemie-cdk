@@ -75,3 +75,24 @@ def test_extra_secrets_scrubbed_from_apply_result():
         assert SECRET not in out
         if as_json:
             json.loads(out)
+
+
+def test_entry_differences_render_without_the_secret():
+    plan = Plan(
+        differences=[
+            Difference(
+                field="credential_values.resource_type",
+                document_value="workflow",
+                live_value="assistant",
+            )
+        ]
+    )
+    for as_json in (False, True):
+        out = render_plan(
+            plan,
+            json_output=as_json,
+            status=ExitStatus.CHANGES_PENDING,
+            secrets=[SECRET],
+        )
+        assert SECRET not in out
+        assert "credential_values.resource_type" in out
