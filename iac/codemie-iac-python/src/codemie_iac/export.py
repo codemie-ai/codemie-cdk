@@ -17,7 +17,6 @@
 from collections.abc import Callable
 from typing import Any
 
-from codemie_sdk import ResourceRef
 from codemie_sdk.models.integration import CredentialTypes
 
 from .credentials import CredentialRef
@@ -108,20 +107,16 @@ def _resource_entry(
     kind = _resource_kind(spec)
     value = entry["value"]
     ids = value if isinstance(value, list) else [value]
-    if not ids or any(i in (None, "") for i in ids):
+    if kind is None or not ids or any(i in (None, "") for i in ids):
         return _pointer(spec, key)
-    names = [
-        _lookup_name(client, spec, key, kind, i) if kind is not None else None
-        for i in ids
-    ]
-    if kind is None or None in names:
+    names = [_lookup_name(client, spec, key, kind, i) for i in ids]
+    if None in names:
         warnings.append(
-            f"{_label(spec, key)}: the named resource was not found on the "
-            "platform; exported as a pointer"
+            f"{_label(spec, key)}: a named resource was not found on the "
+            "platform; exported its id"
         )
-        return _pointer(spec, key)
-    refs = [ResourceRef(kind=kind.value, name=n).model_dump() for n in names]
-    return {"key": key, "resource": refs if isinstance(value, list) else refs[0]}
+    exported = [n if n is not None else str(i) for n, i in zip(names, ids)]
+    return {"key": key, "value": exported if isinstance(value, list) else exported[0]}
 
 
 def _is_scalar(value: Any) -> bool:

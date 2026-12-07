@@ -71,7 +71,7 @@ from pydantic import (
 
 from ..credentials import CredentialRef, is_mask
 from ..integration_keys import is_masked
-from ..specs.integration import ResourceEntry, ValueEntry
+from ..specs.integration import ValueEntry
 from ..envelope import Document, DocumentKind
 from .credentials import (
     MCP_REF_FIELDS,
@@ -338,12 +338,12 @@ def _same_ids(document_value: Any, live_value: Any) -> bool:
 
 
 def _resource_finding(
-    entry: Any, live_value: Any, ctx: ResolveContext | None
+    entry: Any, live_value: Any, ctx: ResolveContext | None, document: Document
 ) -> Difference | CannotCompare | None:
     if ctx is None:
         return _entry_not_compared(entry.key, "references not resolved; cannot compare")
     try:
-        wanted = _entry_value(entry, ctx)
+        wanted = _entry_value(entry, ctx, document)
     except UnresolvedReferenceError:
         return _entry_not_compared(entry.key, "resource not found; cannot compare")
     if _same_ids(wanted, live_value):
@@ -360,14 +360,17 @@ def _plain_finding(entry: Any, live_value: Any) -> Difference | CannotCompare | 
 
 
 def _entry_finding(
-    entry: Any, live_values: Mapping[str, Any], ctx: ResolveContext | None
+    entry: Any,
+    live_values: Mapping[str, Any],
+    ctx: ResolveContext | None,
+    document: Document,
 ) -> Difference | CannotCompare | None:
     live_value = live_values.get(entry.key)
-    if isinstance(entry, ResourceEntry):
-        return _resource_finding(entry, live_value, ctx)
-    if isinstance(entry, ValueEntry):
-        return _plain_finding(entry, live_value)
-    return None  # a pointer is reported once by ``_credential_findings``
+    if not isinstance(entry, ValueEntry):
+        return None  # a pointer is reported once by ``_credential_findings``
+    if entry.key in document.spec.resource_refs():
+        return _resource_finding(entry, live_value, ctx, document)
+    return _plain_finding(entry, live_value)
 
 
 def _entry_findings(
@@ -381,7 +384,7 @@ def _entry_findings(
     live_values = {
         e.get("key"): e.get("value") for e in live_entries if isinstance(e, dict)
     }
-    found = (_entry_finding(e, live_values, ctx) for e in entries)
+    found = (_entry_finding(e, live_values, ctx, document) for e in entries)
     return [f for f in found if f is not None]
 
 

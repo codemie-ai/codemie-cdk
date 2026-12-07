@@ -33,11 +33,11 @@ from pydantic import (
     model_validator,
 )
 
-from codemie_sdk import RESOURCE_KEYS, ResourceRef
+from codemie_sdk import RESOURCE_KEYS
 from codemie_sdk.models.integration import CredentialTypes, Integration, IntegrationType
 
 from ..credentials import CredentialRef
-from ..integration_keys import classify
+from ..integration_keys import classify, resource_kind
 
 
 class CredentialRefEntry(BaseModel):
@@ -49,7 +49,7 @@ class CredentialRefEntry(BaseModel):
     ref: CredentialRef
 
 
-_ENTRY_FORMS = ("ref", "value", "resource")
+_ENTRY_FORMS = ("ref", "value")
 _ENTRY_CONFIG = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
@@ -71,17 +71,8 @@ class ValueEntry(BaseModel):
     value: str | int | float | bool | list[str | int | float | bool]
 
 
-class ResourceEntry(BaseModel):
-    """A credential field naming a platform resource, or a list of them."""
-
-    model_config = _ENTRY_CONFIG
-
-    key: str
-    resource: ResourceRef | list[ResourceRef]
-
-
 def _entry_tag(entry: Any) -> str | None:
-    """Pick the entry member by which of ref, value or resource is present."""
+    """Pick the entry member by which of ref or value is present."""
     for form in _ENTRY_FORMS:
         present = form in entry if isinstance(entry, dict) else hasattr(entry, form)
         if present:
@@ -90,15 +81,32 @@ def _entry_tag(entry: Any) -> str | None:
 
 
 IntegrationEntry = Annotated[
-    Annotated[PointerEntry, Tag("ref")]
-    | Annotated[ValueEntry, Tag("value")]
-    | Annotated[ResourceEntry, Tag("resource")],
+    Annotated[PointerEntry, Tag("ref")] | Annotated[ValueEntry, Tag("value")],
     Discriminator(_entry_tag),
 ]
 
 
 def _as_dict(entry: Any) -> Any:
     return entry.model_dump() if isinstance(entry, BaseModel) else entry
+
+
+def _names_ok(key: str, value: Any) -> bool:
+    """``assistant_ids`` is a list of names; any other resource key is one name."""
+    many = key == "assistant_ids"
+    names = value if many else [value]
+    return isinstance(value, list) == many and all(
+        isinstance(n, str) and n for n in names
+    )
+
+
+def _is_plain(value: Any) -> bool:
+    if isinstance(value, list):
+        return all(_is_plain(v) for v in value)
+    return isinstance(value, str | int | float | bool)
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
 
 
 def _name(credential_type: Any, alias: str | None, key: Any) -> str:
@@ -122,7 +130,7 @@ class IntegrationSpec(BaseModel):
     @field_validator("credential_values", mode="before")
     @classmethod
     def _pick_one_form(cls, entries: Any, info: Any) -> Any:
-        """Accept instances as dicts and require exactly one of ref/value/resource."""
+        """Accept instances as dicts and require exactly one of ref or value."""
         if not isinstance(entries, list):
             return entries
         entries = [_as_dict(entry) for entry in entries]
@@ -137,15 +145,12 @@ class IntegrationSpec(BaseModel):
                     entry.get("key"),
                 )
                 raise ValueError(
-                    f"{name}: set exactly one of ref, value or resource, "
-                    f"got {used or 'none'}"
+                    f"{name}: set exactly one of ref or value, got {used or 'none'}"
                 )
         return entries
 
-    @model_validator(mode="after")
-    def _check_entries(self) -> "IntegrationSpec":
-        """Check each entry against its key (never printing a value)."""
-        resource_type = next(
+    def _resource_type(self) -> Any:
+        return next(
             (
                 e.value
                 for e in self.credential_values
@@ -153,39 +158,54 @@ class IntegrationSpec(BaseModel):
             ),
             None,
         )
+
+    def resource_refs(self) -> dict[str, tuple[str, list[str]]]:
+        """Entry key -> (kind, names) for every entry that names platform resources."""
+        allowed = RESOURCE_KEYS.get(self.credential_type, frozenset())
+        kind = resource_kind(self.credential_type, self._resource_type())
+        if kind is None:
+            return {}
+        return {
+            e.key: (kind, [str(n) for n in _as_list(e.value)])
+            for e in self.credential_values
+            if isinstance(e, ValueEntry) and e.key in allowed
+        }
+
+    @model_validator(mode="after")
+    def _check_entries(self) -> "IntegrationSpec":
+        """Check each entry against its key (never printing a value)."""
         for entry in self.credential_values:
-            name = _name(self.credential_type, self.alias, entry.key)
             if isinstance(entry, ValueEntry):
+                name = _name(self.credential_type, self.alias, entry.key)
                 self._check_value(entry, name)
-            elif isinstance(entry, ResourceEntry):
-                self._check_resource(entry, name, resource_type)
         return self
 
     def _check_value(self, entry: ValueEntry, name: str) -> None:
         kind = classify(self.credential_type, entry.key, entry.value)
         if kind == "plain":
             return
+        if kind == "resource":
+            self._check_resource(entry, name)
+            return
         hints = {
             "secret": "a secret or unknown key cannot take a plain value; use ref",
             "masked": "a masked value cannot be written; use ref",
-            "resource": "this key names a resource; use resource",
         }
         raise ValueError(f"{name}: {hints[kind]}")
 
-    def _check_resource(
-        self, entry: ResourceEntry, name: str, resource_type: Any
-    ) -> None:
-        allowed = RESOURCE_KEYS.get(self.credential_type, frozenset())
-        if entry.key not in allowed:
-            raise ValueError(f"{name}: this key cannot name a resource")
-        refs = entry.resource if isinstance(entry.resource, list) else None
-        if refs is not None and entry.key != "assistant_ids":
-            raise ValueError(f"{name}: a list of resources is only for assistant_ids")
-        kinds = {r.kind for r in refs} if refs is not None else {entry.resource.kind}
-        if self.credential_type == CredentialTypes.MS_TEAMS and kinds != {"assistant"}:
-            raise ValueError(f"{name}: resources must be assistants")
-        if resource_type is not None and kinds != {resource_type}:
-            raise ValueError(f"{name}: resource kind does not match resource_type")
+    def _check_resource(self, entry: ValueEntry, name: str) -> None:
+        """A resource key takes the name of one resource, or a list of names."""
+        if resource_kind(self.credential_type, self._resource_type()) is None:
+            raise ValueError(
+                f"{name}: set a resource_type entry (assistant, workflow or "
+                "datasource) to say what this key names"
+            )
+        valid = _names_ok(entry.key, entry.value)
+        if not valid:
+            many = entry.key == "assistant_ids"
+            raise ValueError(
+                f"{name}: expected {'a list of names' if many else 'a name'}"
+            )
 
     @model_validator(mode="after")
     def _check_unique_credential_keys(self) -> "IntegrationSpec":
@@ -230,7 +250,12 @@ class IntegrationSpec(BaseModel):
 
     @classmethod
     def from_entity(cls, integration: Integration) -> "IntegrationSpec":
-        """Narrow a live ``Integration``, never reading any credential value.
+        """Narrow a live ``Integration`` into entries.
+
+        A harmless setting keeps its plain value, and a resource key keeps the
+        resource it holds (an id, or a name) when ``resource_type`` says what
+        kind it is. Everything else (a secret or unknown key, a masked or
+        empty value) becomes a reference and its value is never read.
 
         Uses ``integration.alias`` as the identifier fed to
         ``CredentialRef.from_entity`` for every credential key. An
@@ -255,12 +280,25 @@ class IntegrationSpec(BaseModel):
             default=integration.default,
             is_global=integration.is_global,
             credential_type=integration.credential_type,
-            credential_values=[
-                PointerEntry(
-                    key=cred.key,
-                    ref=CredentialRef.from_entity(identifier, cred.key),
-                )
-                for cred in integration.credential_values
-            ],
+            credential_values=cls._entries_from(integration, identifier),
             setting_type=integration.setting_type,
         )
+
+    @staticmethod
+    def _entries_from(integration: Integration, identifier: str) -> list[Any]:
+        """A plain entry for each harmless value, else a pointer."""
+        ctype = integration.credential_type
+        creds = integration.credential_values
+        resource_type = next((c.value for c in creds if c.key == "resource_type"), None)
+        has_kind = resource_kind(ctype, resource_type) is not None
+        entries: list[Any] = []
+        for cred in creds:
+            kind = classify(ctype, cred.key, cred.value)
+            plain = kind == "plain" and _is_plain(cred.value)
+            named = kind == "resource" and has_kind and _names_ok(cred.key, cred.value)
+            if plain or named:
+                entries.append(ValueEntry(key=cred.key, value=cred.value))
+            else:
+                ref = CredentialRef.from_entity(identifier, cred.key)
+                entries.append(PointerEntry(key=cred.key, ref=ref))
+        return entries

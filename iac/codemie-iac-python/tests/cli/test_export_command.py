@@ -224,7 +224,7 @@ def test_webhook_plain_and_resource_entries_round_trip():
         {"key": "webhook_id", "value": "w-1"},
         {"key": "is_enabled", "value": True},
         {"key": "resource_type", "value": "workflow"},
-        {"key": "resource_id", "resource": {"kind": "workflow", "name": "flow"}},
+        {"key": "resource_id", "value": "flow"},
     ]
 
 
@@ -240,15 +240,7 @@ def test_ms_teams_list_of_assistants_by_name():
     )
     status, text, _ = _export_integration(raw, assistants=assistants)
     assert status == ExitStatus.SUCCESS
-    assert _entries(text) == [
-        {
-            "key": "assistant_ids",
-            "resource": [
-                {"kind": "assistant", "name": "one"},
-                {"kind": "assistant", "name": "two"},
-            ],
-        }
-    ]
+    assert _entries(text) == [{"key": "assistant_ids", "value": ["one", "two"]}]
 
 
 def test_secret_unknown_and_masked_keys_become_pointers_in_order():
@@ -272,7 +264,7 @@ def test_secret_unknown_and_masked_keys_become_pointers_in_order():
     assert "clear-" not in text
 
 
-def test_deleted_resource_is_a_pointer_and_a_warning():
+def test_deleted_resource_keeps_its_id_and_warns():
     raw = _raw_integration(
         "Scheduler",
         [
@@ -283,9 +275,8 @@ def test_deleted_resource_is_a_pointer_and_a_warning():
     )
     status, text, err = _export_integration(raw, assistants=FakeAssistants(by_id={}))
     assert status == ExitStatus.SUCCESS
-    assert _entries(text)[1] == {"key": "resource_id", "ref": "env:SCHED_RESOURCE_ID"}
+    assert _entries(text)[1] == {"key": "resource_id", "value": "gone"}
     assert "warning" in err and "resource_id" in err and "sched" in err
-    assert "gone" not in text
 
 
 def test_non_404_lookup_error_fails_and_names_the_entry():

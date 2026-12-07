@@ -209,3 +209,36 @@ def test_skill_spec_rejects_what_platform_rejects(change):
 def test_skill_spec_accepts_boundaries():
     SkillSpec(**{**_PLATFORM_SKILL, "content": "c" * 100, "description": "d" * 10})
     SkillSpec(**{**_PLATFORM_SKILL, "name": "abc"})
+
+
+def test_integration_spec_from_entity_keeps_plain_values_and_resource_names():
+    integration = Integration(
+        project_name="my-project",
+        alias="hook",
+        credential_type=CredentialTypes.WEBHOOK,
+        credential_values=[
+            CredentialValues(key="is_enabled", value=True),
+            CredentialValues(key="resource_type", value="workflow"),
+            CredentialValues(key="resource_id", value="release-notes"),
+            CredentialValues(key="secure_header_value", value="s3cr3t"),
+            CredentialValues(key="webhook_id", value=None),
+        ],
+    )
+    entries = {
+        e.key: e for e in IntegrationSpec.from_entity(integration).credential_values
+    }
+    assert entries["is_enabled"].value is True
+    assert entries["resource_id"].value == "release-notes"
+    assert isinstance(entries["secure_header_value"], PointerEntry)
+    assert isinstance(entries["webhook_id"], PointerEntry)
+
+
+def test_integration_spec_from_entity_points_at_a_resource_with_no_kind():
+    integration = Integration(
+        project_name="my-project",
+        alias="hook",
+        credential_type=CredentialTypes.WEBHOOK,
+        credential_values=[CredentialValues(key="resource_id", value="x")],
+    )
+    entry = IntegrationSpec.from_entity(integration).credential_values[0]
+    assert isinstance(entry, PointerEntry)

@@ -49,7 +49,7 @@ def _webhook(resource_name="wf", kind="workflow"):
         "Webhook",
         [
             {"key": "resource_type", "value": kind},
-            {"key": "resource_id", "resource": {"kind": kind, "name": resource_name}},
+            {"key": "resource_id", "value": resource_name},
         ],
     )
 
@@ -74,15 +74,7 @@ def test_ms_teams_with_two_assistants_gets_a_list_of_two_ids():
     teams = _integration(
         "teams",
         "MSTeams",
-        [
-            {
-                "key": "assistant_ids",
-                "resource": [
-                    {"kind": "assistant", "name": "one"},
-                    {"kind": "assistant", "name": "two"},
-                ],
-            }
-        ],
+        [{"key": "assistant_ids", "value": ["one", "two"]}],
     )
     report = BulkCreator(client).create_all(
         [teams, _assistant("one"), _assistant("two")], TARGET
@@ -140,3 +132,20 @@ def test_second_apply_references_the_existing_resource_and_creates_none():
     assert report.failed is None
     assert _writes(client) == [("integrations", "create")]
     assert _sent_values(client)["resource_id"] == "wf-live"
+
+
+def test_workflow_name_under_assistant_resource_type_is_unresolved():
+    client = FakeClient()
+    hook = _webhook("wf", kind="assistant")
+    with pytest.raises(UnresolvedReferenceError) as exc:
+        BulkCreator(client).create_all([hook, _inline_workflow()], TARGET)
+    assert "assistant" in str(exc.value)
+    assert _writes(client) == []
+
+
+def test_raw_platform_id_is_sent_as_is():
+    raw_id = "6f1c2f0e-8f55-4c53-9a53-0b2f4a0f7a11"
+    client = FakeClient()
+    report = BulkCreator(client).create_all([_webhook(raw_id)], TARGET)
+    assert report.failed is None
+    assert _sent_values(client)["resource_id"] == raw_id

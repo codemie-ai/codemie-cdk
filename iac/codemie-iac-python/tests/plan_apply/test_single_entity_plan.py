@@ -655,7 +655,8 @@ def test_plain_entry_compare_distinguishes_bool_from_int():
 
     document = SimpleNamespace(
         spec=SimpleNamespace(
-            credential_values=[ValueEntry(key="is_enabled", value=True)]
+            credential_values=[ValueEntry(key="is_enabled", value=True)],
+            resource_refs=dict,
         )
     )
     live = {"credential_values": ["junk", {"key": "is_enabled", "value": 1}]}

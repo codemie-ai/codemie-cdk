@@ -67,27 +67,23 @@ def _integration_doc(entries, credential_type="Webhook"):
     }
 
 
-def test_schema_accepts_pointer_value_and_resource_entries():
+def test_schema_accepts_pointer_value_and_resource_name_entries():
     validate_document(
         _integration_doc(
             [
                 {"key": "secure_header_value", "ref": "env:X_SECURE_HEADER_VALUE"},
                 {"key": "is_enabled", "value": True},
-                {"key": "resource_id", "resource": {"kind": "workflow", "name": "w"}},
+                {"key": "resource_type", "value": "workflow"},
+                {"key": "resource_id", "value": "w"},
             ]
         )
     )
 
 
-def test_schema_accepts_resource_list_for_ms_teams():
+def test_schema_accepts_name_list_for_ms_teams():
     validate_document(
         _integration_doc(
-            [
-                {
-                    "key": "assistant_ids",
-                    "resource": [{"kind": "assistant", "name": "a"}],
-                }
-            ],
+            [{"key": "assistant_ids", "value": ["a"]}],
             credential_type="MSTeams",
         )
     )

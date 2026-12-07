@@ -171,7 +171,7 @@ def _wf_client():
 
 
 _PLAIN = {"key": "resource_type", "value": "workflow"}
-_RESOURCE = {"key": "resource_id", "resource": {"kind": "workflow", "name": "wf"}}
+_RESOURCE = [_PLAIN, {"key": "resource_id", "value": "wf"}]
 
 
 def test_changed_plain_entry_is_a_difference():
@@ -192,8 +192,12 @@ def test_equal_plain_entry_is_the_same():
 
 
 def test_resource_with_a_different_id_is_a_difference():
-    doc = _webhook_doc([_RESOURCE])
-    found = _entry_findings(doc, _live_hook({"resource_id": "wf-9"}), _wf_client())
+    doc = _webhook_doc(_RESOURCE)
+    found = _entry_findings(
+        doc,
+        _live_hook({"resource_type": "workflow", "resource_id": "wf-9"}),
+        _wf_client(),
+    )
     assert found == [
         Difference(
             field="credential_values.resource_id",
@@ -204,14 +208,16 @@ def test_resource_with_a_different_id_is_a_difference():
 
 
 def test_resource_with_the_same_id_is_the_same():
-    doc = _webhook_doc([_RESOURCE])
-    live = _live_hook({"resource_id": "wf-1"})
+    doc = _webhook_doc(_RESOURCE)
+    live = _live_hook({"resource_type": "workflow", "resource_id": "wf-1"})
     assert _entry_findings(doc, live, _wf_client()) == []
 
 
 def test_unresolvable_resource_is_not_compared():
-    doc = _webhook_doc([_RESOURCE])
-    found = _entry_findings(doc, _live_hook({"resource_id": "wf-1"}))
+    doc = _webhook_doc(_RESOURCE)
+    found = _entry_findings(
+        doc, _live_hook({"resource_type": "workflow", "resource_id": "wf-1"})
+    )
     assert [type(f) for f in found] == [CannotCompare]
     assert found[0].field == "credential_values.resource_id"
 

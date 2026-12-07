@@ -20,7 +20,6 @@ references to entities outside it are resolved by a live lookup elsewhere.
 from collections.abc import Callable, Iterable, Iterator
 
 from ..envelope import Document, DocumentKind
-from ..specs.integration import ResourceEntry
 from .errors import ApplyError
 
 __all__ = ["EDGE_EXTRACTORS", "DependencyGraph", "value_edges"]
@@ -101,12 +100,9 @@ def _datasource_edges(doc: Document) -> Iterator[Edge]:
 
 
 def _integration_edges(doc: Document) -> Iterator[Edge]:
-    for entry in doc.spec.credential_values:
-        if not isinstance(entry, ResourceEntry):
-            continue
-        refs = entry.resource if isinstance(entry.resource, list) else [entry.resource]
-        for ref in refs:
-            yield DocumentKind(ref.kind), ref.name
+    for kind, names in doc.spec.resource_refs().values():
+        for name in names:
+            yield DocumentKind(kind), name
 
 
 EDGE_EXTRACTORS: dict[DocumentKind, Callable[[Document], Iterable[Edge]]] = {
@@ -120,12 +116,15 @@ EDGE_EXTRACTORS: dict[DocumentKind, Callable[[Document], Iterable[Edge]]] = {
 
 def value_edges(doc: Document) -> set[Edge]:
     """The edges of ``doc`` whose names may also be raw platform ids (skill and
-    datasource values), as opposed to names that must resolve."""
+    datasource values, integration resource names), as opposed to names that
+    must resolve."""
     if doc.meta.kind is DocumentKind.ASSISTANT:
         return set(_assistant_value_edges(doc.spec))
     if doc.meta.kind is DocumentKind.WORKFLOW:
         agents = doc.spec.workflow.assistants.values()
         return {e for a in agents for e in _agent_value_edges(a)}
+    if doc.meta.kind is DocumentKind.INTEGRATION:
+        return set(_integration_edges(doc))
     return set()
 
 

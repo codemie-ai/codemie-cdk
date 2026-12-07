@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Integration credential entries: pointer, plain value and resource forms."""
+"""Integration credential entries: pointer, plain value and resource names."""
 
 import json
 
@@ -23,7 +23,6 @@ from codemie_iac.schema import document_json_schema
 from codemie_iac.specs.integration import (
     IntegrationSpec,
     PointerEntry,
-    ResourceEntry,
     ValueEntry,
 )
 from codemie_sdk.models.integration import CredentialTypes
@@ -72,32 +71,24 @@ def test_pointer_only_document_loads_unchanged():
     assert spec.credential_values[0].ref.root == "env:JIRA_TOKEN"
 
 
-def test_plain_value_and_resource_load():
+def test_resource_name_loads_and_resolves_to_its_kind():
     spec = _spec(
         CredentialTypes.WEBHOOK,
         [
-            {"key": "resource_type", "value": "assistant"},
-            {"key": "resource_id", "resource": {"kind": "assistant", "name": "a"}},
+            {"key": "resource_type", "value": "workflow"},
+            {"key": "resource_id", "value": "flow"},
         ],
     )
-    assert isinstance(spec.credential_values[0], ValueEntry)
-    assert isinstance(spec.credential_values[1], ResourceEntry)
+    assert all(isinstance(e, ValueEntry) for e in spec.credential_values)
+    assert spec.resource_refs() == {"resource_id": ("workflow", ["flow"])}
 
 
 def test_ms_teams_list_of_assistants_loads():
     spec = _spec(
         CredentialTypes.MS_TEAMS,
-        [
-            {
-                "key": "assistant_ids",
-                "resource": [
-                    {"kind": "assistant", "name": "a"},
-                    {"kind": "assistant", "name": "b"},
-                ],
-            }
-        ],
+        [{"key": "assistant_ids", "value": ["a", "b"]}],
     )
-    assert len(spec.credential_values[0].resource) == 2
+    assert spec.resource_refs() == {"assistant_ids": ("assistant", ["a", "b"])}
 
 
 @pytest.mark.parametrize(
@@ -107,28 +98,9 @@ def test_ms_teams_list_of_assistants_loads():
         (CredentialTypes.JIRA, {"key": "mystery", "value": SECRET}),
         (CredentialTypes.JIRA, {"key": "url", "value": "****"}),
         (CredentialTypes.JIRA, {"key": "url", "ref": "env:A", "value": SECRET}),
-        (
-            CredentialTypes.WEBHOOK,
-            {
-                "key": "resource_id",
-                "value": SECRET,
-                "resource": {"kind": "assistant", "name": "a"},
-            },
-        ),
-        (
-            CredentialTypes.WEBHOOK,
-            {
-                "key": "resource_id",
-                "ref": "env:A",
-                "resource": {"kind": "assistant", "name": "a"},
-            },
-        ),
         (CredentialTypes.JIRA, {"key": "url"}),
+        (CredentialTypes.JIRA, {"key": "url", "resource": {"name": SECRET}}),
         (CredentialTypes.WEBHOOK, {"key": "resource_id", "value": SECRET}),
-        (
-            CredentialTypes.JIRA,
-            {"key": "url", "resource": {"kind": "assistant", "name": "a"}},
-        ),
     ],
 )
 def test_invalid_entries_name_entry_and_hide_value(ctype, entry):
@@ -140,31 +112,46 @@ def test_invalid_entries_name_entry_and_hide_value(ctype, entry):
     _assert_no_leak(err)
 
 
-def test_kind_must_match_resource_type_value():
-    err = _fail(
-        CredentialTypes.WEBHOOK,
-        [
-            {"key": "resource_type", "value": "workflow"},
-            {"key": "resource_id", "resource": {"kind": "assistant", "name": "a"}},
-        ],
-    )
-    assert "resource_id" in str(err)
+@pytest.mark.parametrize(
+    "ctype,entries",
+    [
+        (
+            CredentialTypes.WEBHOOK,
+            [{"key": "resource_id", "value": "a"}],
+        ),
+        (
+            CredentialTypes.WEBHOOK,
+            [
+                {"key": "resource_type", "value": "folder"},
+                {"key": "resource_id", "value": "a"},
+            ],
+        ),
+        (
+            CredentialTypes.WEBHOOK,
+            [
+                {"key": "resource_type", "value": "workflow"},
+                {"key": "resource_id", "value": ["a"]},
+            ],
+        ),
+        (
+            CredentialTypes.WEBHOOK,
+            [
+                {"key": "resource_type", "value": "workflow"},
+                {"key": "resource_id", "value": ""},
+            ],
+        ),
+        (CredentialTypes.MS_TEAMS, [{"key": "assistant_ids", "value": "a"}]),
+        (CredentialTypes.MS_TEAMS, [{"key": "assistant_ids", "value": ["a", ""]}]),
+    ],
+)
+def test_resource_entry_shape_is_checked_on_read(ctype, entries):
+    err = _fail(ctype, entries)
+    assert entries[-1]["key"] in str(err)
 
 
-def test_list_only_for_assistant_ids():
-    err = _fail(
-        CredentialTypes.WEBHOOK,
-        [{"key": "resource_id", "resource": [{"kind": "assistant", "name": "a"}]}],
-    )
-    assert "resource_id" in str(err)
-
-
-def test_ms_teams_requires_assistants():
-    err = _fail(
-        CredentialTypes.MS_TEAMS,
-        [{"key": "assistant_ids", "resource": [{"kind": "workflow", "name": "w"}]}],
-    )
-    assert "assistant_ids" in str(err)
+def test_resource_key_can_still_use_a_pointer():
+    spec = _spec(CredentialTypes.WEBHOOK, [{"key": "resource_id", "ref": "env:A"}])
+    assert spec.resource_refs() == {}
 
 
 def test_duplicate_keys_still_rejected():
@@ -177,7 +164,7 @@ def test_duplicate_keys_still_rejected():
 
 def test_schema_generation_exposes_entry_members():
     defs = document_json_schema()["$defs"]
-    for name in ("PointerEntry", "ValueEntry", "ResourceEntry"):
+    for name in ("PointerEntry", "ValueEntry"):
         assert name in defs
 
 

@@ -134,30 +134,38 @@ reference. See the Integration example below for it in context.
 
 ### Integration entry forms
 
-Each entry of `credential_values` sets exactly one of three forms next to its `key`:
+Each entry of `credential_values` sets exactly one of two forms next to its `key`:
 
 | Form | Use for | Example |
 |---|---|---|
 | `ref` (pointer) | A secret: read from an environment variable at apply time | `ref: env:JIRA_PROD_TOKEN` |
-| `value` (plain) | A harmless setting, such as `url` or `is_enabled` | `value: true` |
-| `resource` | A platform resource named by `kind` (`assistant`, `workflow`, `datasource`) and `name` | `resource: {kind: workflow, name: release-notes}` |
+| `value` (plain) | A harmless setting, such as `url` or `is_enabled`, or the name of a platform resource | `value: true` |
 
 Rules:
 
 - A secret key, or a key the package does not know, takes only `ref`. A plain
   `value` is accepted only for a known harmless key.
-- `resource` is only for the keys that hold a resource id: `resource_id` of
-  Webhook and Scheduler integrations, and `assistant_ids` of MSTeams.
-- MSTeams `assistant_ids` also takes a list of assistants:
-  `resource: [{kind: assistant, name: a}, {kind: assistant, name: b}]`. A list is
-  accepted for no other key, and its members must all be assistants.
+- Some keys hold the id of another resource: `resource_id` of Webhook and
+  Scheduler integrations, and `assistant_ids` of MSTeams. Write the resource's
+  **name** as the `value`. The kind comes from the `resource_type` entry (Webhook
+  and Scheduler: `assistant`, `workflow` or `datasource`; it is required) and is
+  always `assistant` for MSTeams. `assistant_ids` is a list of names, and
+  `resource_id` is one name.
+- Apply sends the platform id. A name is looked up in the bundle first, then in
+  the target project. A raw platform id is also accepted and sent as is, with a
+  warning. A name that is nowhere stops apply before anything is written.
+- The kind is not checked against the name on read: a workflow name under
+  `resource_type: assistant` fails at apply as "no assistant named ...".
 - A value made only of asterisks is the platform's mask for a hidden secret. It
   is exported as a `ref` and cannot be written as a `value`.
 - An entry with two forms, or none, is rejected. Error messages name the
   integration and key, never the value.
 
+Export writes the name. A resource that no longer exists is exported as its raw
+id, with a warning.
+
 The JSON Schema (`document_json_schema()`) is generated from the models, so it
-lists the three entry forms (`PointerEntry`, `ValueEntry`, `ResourceEntry`).
+lists the two entry forms (`PointerEntry`, `ValueEntry`).
 See `examples/simple/integration_webhook.yaml` for a webhook that names a workflow.
 
 ### Temporary SDK dependency
@@ -167,7 +175,7 @@ dependency on a local `codemie-sdk` checkout, which must sit beside this
 repository. This is temporary: the draft PR must not be marked ready or
 released until it is replaced. To restore it, put back an exact pin on the
 released SDK version that carries `SECRET_KEYS`, `is_secret_key`,
-`RESOURCE_KEYS` and `ResourceRef`:
+and `RESOURCE_KEYS`:
 
 ```toml
 codemie-sdk-python = "<released SDK version>"

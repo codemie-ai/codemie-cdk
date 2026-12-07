@@ -61,7 +61,10 @@ _ASSISTANT = _policy(
     # Response-only: the create and update requests do not accept them.
     "is_verified marketplace_status marketplace_decision_reason "
     # Derived by the platform from the model settings.
-    "effective_llm_model_reason",
+    "effective_llm_model_reason "
+    # Sub-assistants as the detail returns them; ``assistant_ids`` is the
+    # authored field and carries the same information.
+    "nested_assistants",
     comparable="name description icon_url system_prompt project llm_model_type "
     "toolkits conversation_starters shared is_react is_global slug temperature "
     "top_p tools_tokens_size_limit context mcp_servers assistant_ids "

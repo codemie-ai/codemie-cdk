@@ -21,6 +21,18 @@ from codemie_sdk.models.integration import CredentialTypes
 
 EntryKind = Literal["plain", "secret", "masked", "resource"]
 
+#: The kinds a resource key can name; the platform's ``resource_type`` options.
+RESOURCE_KINDS = frozenset({"assistant", "workflow", "datasource"})
+
+
+def resource_kind(credential_type: CredentialTypes, resource_type: Any) -> str | None:
+    """The kind a resource key names: assistants for MS Teams, else ``resource_type``."""
+    if credential_type == CredentialTypes.MS_TEAMS:
+        return "assistant"
+    if isinstance(resource_type, str) and resource_type in RESOURCE_KINDS:
+        return resource_type
+    return None
+
 
 def is_masked(value: Any) -> bool:
     """True for a non-empty string made only of asterisks, of any length."""

@@ -125,15 +125,7 @@ def test_integration_entry_forms_round_trip_with_their_kinds():
             _integration_doc(
                 "teams",
                 "MSTeams",
-                [
-                    {
-                        "key": "assistant_ids",
-                        "resource": [
-                            {"kind": "assistant", "name": "a"},
-                            {"kind": "assistant", "name": "b"},
-                        ],
-                    }
-                ],
+                [{"key": "assistant_ids", "value": ["a", "b"]}],
             ),
         ]
     )
@@ -142,4 +134,4 @@ def test_integration_entry_forms_round_trip_with_their_kinds():
     jira, sql, teams = (d.spec.credential_values for d in loaded)
     assert jira[1].value is True and jira[2].value == ""
     assert sql[0].value is False
-    assert len(teams[0].resource) == 2
+    assert teams[0].value == ["a", "b"]

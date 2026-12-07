@@ -38,7 +38,7 @@ def _webhook(entries):
 
 PLAIN_AND_RESOURCE = [
     {"key": "resource_type", "value": "assistant"},
-    {"key": "resource_id", "resource": {"kind": "assistant", "name": "a"}},
+    {"key": "resource_id", "value": "a"},
 ]
 
 
