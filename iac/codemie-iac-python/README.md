@@ -513,17 +513,33 @@ rejected. The `env`/`headers`/`args`/`url` fields are not: as noted above,
 narrowing them is a best-effort, whole-value match, never an enforced
 guarantee.
 
-**Save-time contracts (opt-in).** A workflow that sets any of
-`save_validation`, `require_input_contracts` or `input_schema` asks the
-platform to validate its contracts on save; workflows without these keys
-behave and print exactly as before. On a successful `apply`, contract
-warnings, a truncated-warning count and coverage are printed (and appear under
-`contract` in `--json` output). When the platform rejects the save, each
-issue is printed as its own `error:` line with its state, path, outcome, label,
-details and line where known, and `--json` carries them under `contract_issues`. The
-contract warnings, truncated-warning count and coverage returned with the
-rejection follow the issues (and appear under `contract` in `--json` output).
+**Save-time contracts (opt-in).** A workflow asks the platform to validate
+its contracts on save when it sets `save_validation` or
+`require_input_contracts` on the workflow (an explicit `false` counts), or
+`input_schema` or `save_validation` on any state. `runtime_validation` on its
+own does not opt in, because it cannot cause a save-time rejection. All four
+keys round-trip unchanged when a workflow document is loaded, written back and
+applied. Workflows without the opt-in keys behave and print exactly as before,
+including when the platform rejects them for another reason.
+
+On a successful `apply`, each contract warning (state, path, outcome
+`WARNING` or `UNVERIFIED`, message) is printed under the workflow, followed by
+the truncated-warning count when it is above 0 and the coverage. They also
+appear under `contract` in `--json` output. Other warning kinds, such as
+integration warnings, are not printed. Warnings never fail the apply or change
+its exit code.
+
+When the platform rejects the save, each issue is printed as its own `error:`
+line with its state, path, outcome, label, details and line where known, and
+`--json` carries them under `contract_issues`. The contract warnings,
+truncated-warning count and coverage returned with the rejection follow the
+issues (and appear under `contract` in `--json` output). The workflow counts
+as failed and `apply` exits 2; a directory apply stops at that workflow.
 Credential values are scrubbed from all of it.
+
+Contract reporting is in this package only. The Node.js package
+(`codemie-cdk deploy`) does not print contract warnings, coverage or
+per-issue errors.
 
 ## Plan and apply against the platform
 
