@@ -35,6 +35,7 @@ from codemie_iac.plan_apply import (
     FieldError,
     Plan,
     PlatformRejectionError,
+    SkippedEntity,
     UnresolvedReferenceError,
 )
 from codemie_iac.envelope import DocumentKind
@@ -390,7 +391,11 @@ def test_warning_inherits_label_and_details():
     from codemie_iac.plan_apply.errors import ContractFindings, ContractWarningReport
 
     found = ContractFindings(
-        warnings=[ContractWarningReport(message="m", label="L", details="d")]
+        warnings=[
+            ContractWarningReport(
+                message="m", label="L", details="d", kind="contract_validation"
+            )
+        ]
     )
     text = render_apply_result(
         ApplyResult(id="i", created=True, contract=found),
@@ -398,3 +403,72 @@ def test_warning_inherits_label_and_details():
         status=ExitStatus.SUCCESS,
     )
     assert "  warning: m (L): d" in text
+
+
+def test_config_line_prints_even_without_a_config_path():
+    from codemie_iac.plan_apply.errors import ContractIssueReport
+
+    exc = _issue_error(
+        ContractIssueReport(state_id="s", message="m", config_line=12),
+        ContractIssueReport(
+            state_id="s", message="m", config_path="a.b", config_line=3
+        ),
+        ContractIssueReport(state_id="s", message="m", config_path="a.b"),
+    )
+    text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "  error: s (line 12) m\n" in text
+    assert "  error: s (a.b:3) m\n" in text
+    assert "  error: s (a.b) m\n" in text
+
+
+def test_kind_filter_is_one_rule_for_text_and_json():
+    from codemie_iac.plan_apply.errors import ContractFindings, ContractWarningReport
+
+    found = ContractFindings(
+        warnings=[
+            ContractWarningReport(message="kept", kind="contract_validation"),
+            ContractWarningReport(message="unset"),
+            ContractWarningReport(message="other", kind="integration"),
+        ]
+    )
+    result = ApplyResult(id="i", created=True, contract=found)
+    text = render_apply_result(result, json_output=False, status=ExitStatus.SUCCESS)
+    assert "warning: kept" in text
+    assert "unset" not in text and "other" not in text
+    exc = _issue_error()
+    exc.contract = found
+    data = json.loads(
+        render_error(exc, json_output=True, status=ExitStatus.APPLY_FAILED)
+    )
+    assert [w["message"] for w in data["contract"]["warnings"]] == ["kept"]
+
+
+def test_control_characters_collapsed_in_error_header_kind_and_name():
+    exc = _issue_error()
+    exc.entity_kind = "work\x1b[2Jflow"
+    exc.entity_name = "w\nerror: fake"
+    text = render_error(exc, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert text.splitlines()[0].startswith("error: work [2Jflow/w error: fake [")
+    assert "\x1b" not in text and "\nerror: fake" not in text
+
+
+def test_control_characters_collapsed_in_bulk_report_names():
+    report = BulkCreateReport(
+        created=[
+            CreatedEntity(kind=DocumentKind.WORKFLOW, name="c\nerror: fake", id="1")
+        ],
+        skipped=[
+            SkippedEntity(kind=DocumentKind.WORKFLOW, name="k\nerror: fake", id="2")
+        ],
+        failed=FailedEntity(
+            kind=DocumentKind.WORKFLOW,
+            name="f\x1b[2J\nerror: fake",
+            error_type="platform_rejection",
+            reason="r",
+        ),
+    )
+    text = render_bulk_report(report, json_output=False, status=ExitStatus.APPLY_FAILED)
+    assert "  workflow/c error: fake (id: 1)" in text
+    assert "  workflow/k error: fake (id: 2)" in text
+    assert "failed: workflow/f [2J error: fake [platform_rejection]" in text
+    assert "\x1b" not in text and "\nerror: fake" not in text

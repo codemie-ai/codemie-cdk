@@ -32,7 +32,7 @@ from ..plan_apply import (
     BulkCreateReport,
     Plan,
 )
-from ..plan_apply.errors import platform_detail, scrub
+from ..plan_apply.errors import is_contract_warning, platform_detail, scrub
 from .documents import InvalidDocumentError
 from .exit_status import ExitStatus
 from .target_config import ConfigError
@@ -129,7 +129,6 @@ def render_plan(
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
-_CONTRACT_KIND = "contract_validation"
 
 
 def _plain(value: Any) -> str:
@@ -141,9 +140,11 @@ def _issue_parts(issue: Any, with_config: bool) -> list[str]:
     parts = [_plain(issue.state_id)] if issue.state_id else []
     if issue.path:
         parts.append(_plain(issue.path))
-    if with_config and issue.config_path:
-        line = f":{issue.config_line}" if issue.config_line is not None else ""
-        parts.append(f"({_plain(issue.config_path)}{line})")
+    if with_config and (issue.config_path or issue.config_line is not None):
+        where = _plain(issue.config_path) if issue.config_path else "line"
+        sep = ":" if issue.config_path else " "
+        line = f"{sep}{issue.config_line}" if issue.config_line is not None else ""
+        parts.append(f"({where}{line})")
     if issue.outcome:
         parts.append(f"[{_plain(issue.outcome)}]")
     text = _plain(issue.message)
@@ -163,7 +164,7 @@ def _contract_lines(findings: Any, indent: str = "  ") -> list[str]:
     lines = [
         f"{indent}warning: {' '.join(_issue_parts(w, False))}"
         for w in findings.warnings
-        if w.kind in (None, _CONTRACT_KIND)
+        if is_contract_warning(w.kind)
     ]
     if findings.warnings_truncated > 0:
         lines.append(f"{indent}warnings truncated: {findings.warnings_truncated}")
@@ -184,7 +185,7 @@ def _contract_payload(data: dict) -> dict:
         contract["warnings"] = [
             w
             for w in contract.get("warnings", [])
-            if w.get("kind") in (None, _CONTRACT_KIND)
+            if is_contract_warning(w.get("kind"))
         ]
     return data
 
@@ -245,16 +246,18 @@ def render_bulk_report(
         return _emit_json(data, status, secrets)
     lines = [f"created {len(report.created)}:"]
     for c in report.created:
-        lines.append(f"  {c.kind.value}/{c.name}{_id_suffix(c.id)}")
+        lines.append(f"  {c.kind.value}/{_plain(c.name)}{_id_suffix(c.id)}")
         lines += _contract_lines(c.contract, "    ")
     if report.skipped:
         lines.append(f"skipped (already exists) {len(report.skipped)}:")
         for e in report.skipped:
-            lines.append(f"  {e.kind.value}/{e.name}{_id_suffix(e.id)}")
+            lines.append(f"  {e.kind.value}/{_plain(e.name)}{_id_suffix(e.id)}")
             lines += _differs_line(e.differing_fields, "    ")
     failed = report.failed
     if failed is not None:
-        lines.append(f"failed: {failed.kind.value}/{failed.name} [{failed.error_type}]")
+        lines.append(
+            f"failed: {failed.kind.value}/{_plain(failed.name)} [{failed.error_type}]"
+        )
         lines.append(f"  reason: {_plain(failed.reason)}")
         lines += _field_error_lines(failed.structured_errors)
         lines += _issue_lines(failed.contract_issues)
@@ -300,7 +303,8 @@ def _error_payload(exc: BaseException) -> dict:
 def _error_lines(exc: BaseException, payload: dict) -> list[str]:
     if isinstance(exc, ApplyError):
         lines = [
-            f"error: {payload['kind']}/{payload['name']} [{payload['error_type']}]",
+            f"error: {_plain(payload['kind'])}/{_plain(payload['name'])} "
+            f"[{payload['error_type']}]",
             f"  reason: {_plain(payload['reason'])}",
         ]
         lines += _field_error_lines(getattr(exc, "structured_errors", None))

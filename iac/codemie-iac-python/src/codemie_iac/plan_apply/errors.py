@@ -39,6 +39,7 @@ __all__ = [
     "UnresolvedReferenceError",
     "contract_findings_from_result",
     "contract_issues_from_error",
+    "is_contract_warning",
     "scrub",
 ]
 
@@ -138,7 +139,24 @@ def _fastapi_errors(detail: Any, secrets: Iterable[str]) -> list[FieldError]:
 
 _DIAGNOSTIC_LIMIT = 200
 
+_CONTRACT_KIND = "contract_validation"
+
+
+def is_contract_warning(kind: Any) -> bool:
+    """The one rule for which warnings count as contract findings."""
+    return kind == _CONTRACT_KIND
+
+
 logger = logging.getLogger(__name__)
+
+
+def _log_unreadable(what: str, exc: BaseException) -> None:
+    """Log fixed text and the error type only.
+
+    No ``exc_info``: the caller builds the report inside the SDK error's
+    handler, so a traceback would print that error's unscrubbed text.
+    """
+    logger.warning("could not read %s (%s)", what, type(exc).__name__)
 
 
 def _detail_item(item: Any, secrets: Iterable[str]) -> FieldError | None:
@@ -286,7 +304,9 @@ def _issue_fields(issue: Any, secrets: Iterable[str]) -> dict[str, Any] | None:
         "state_id": _opt_str(getattr(issue, "state_id", None), secrets),
         "path": _opt_str(getattr(issue, "path", None), secrets),
         "config_path": _opt_str(getattr(issue, "config_path", None), secrets),
-        "config_line": line if isinstance(line, int) else None,
+        "config_line": (
+            line if isinstance(line, int) and not isinstance(line, bool) else None
+        ),
         "outcome": _opt_str(getattr(issue, "outcome", None), secrets),
         "message": scrub(message, secrets),
         "label": label,
@@ -298,7 +318,9 @@ def _scrub_value(value: Any, secrets: Iterable[str]) -> Any:
     if isinstance(value, str):
         return scrub(value, secrets)
     if isinstance(value, dict):
-        return {str(k): _scrub_value(v, secrets) for k, v in value.items()}
+        return {
+            scrub(str(k), secrets): _scrub_value(v, secrets) for k, v in value.items()
+        }
     if isinstance(value, list | tuple):
         return [_scrub_value(v, secrets) for v in value]
     return value
@@ -312,7 +334,15 @@ def contract_issues_from_error(
     issues = getattr(exc, "errors", None)
     if not isinstance(issues, list):
         return []
-    return [ContractIssueReport(**_issue_fields(i, secrets)) for i in issues]
+    reports = []
+    for issue in issues:
+        try:
+            reports.append(ContractIssueReport(**_issue_fields(issue, secrets)))
+        except (AttributeError, TypeError, ValueError) as exc:
+            # A malformed issue drops only itself, never the rejection or
+            # its readable siblings.
+            _log_unreadable("contract issue", exc)
+    return reports
 
 
 def contract_findings_from_result(
@@ -330,7 +360,7 @@ def contract_findings_from_result(
                 kind=_opt_str(getattr(w, "kind", None), secrets),
             )
             for w in (raw if isinstance(raw, list) else [])
-            if getattr(w, "kind", None) == "contract_validation"
+            if is_contract_warning(getattr(w, "kind", None))
         ]
         truncated = getattr(result, "warnings_truncated", 0)
         coverage = getattr(result, "coverage", None)
@@ -342,9 +372,9 @@ def contract_findings_from_result(
             else 0,
             coverage=_scrub_value(dumped, secrets) if dumped else None,
         )
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError) as exc:
         # Never fail a save over its report, but do not hide an SDK shape change.
-        logger.warning("could not read contract findings", exc_info=True)
+        _log_unreadable("contract findings", exc)
         return ContractFindings()
 
 

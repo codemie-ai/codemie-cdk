@@ -413,7 +413,7 @@ def test_contract_findings_logs_when_the_result_shape_breaks(caplog):
 
     with caplog.at_level("WARNING"):
         assert contract_findings_from_result(Broken(), []).is_empty()
-    assert any(r.exc_info for r in caplog.records)
+    assert "could not read contract findings (TypeError)" in caplog.text
 
 
 def _issue(**kw):
@@ -473,3 +473,86 @@ def test_long_label_without_message_is_capped_and_printed_once():
     report = _fields(_issue(message=None, meta={"label": "L" * 300}))
     assert report.label == "L" * _DIAGNOSTIC_LIMIT
     assert report.message == report.label
+
+
+def test_issue_config_line_rejects_a_bool():
+    from codemie_iac.plan_apply.errors import contract_issues_from_error
+
+    class _Issue:
+        message = "m"
+        config_line = True
+
+    class _Err:
+        errors = [_Issue()]
+
+    (report,) = contract_issues_from_error(_Err())
+    assert report.config_line is None
+
+
+def test_coverage_keys_are_scrubbed():
+    from codemie_iac.plan_apply.errors import contract_findings_from_result
+
+    class _Coverage:
+        def model_dump(self):
+            return {f"key-{SECRET}": {f"inner-{SECRET}": ["v"]}}
+
+    class _Result:
+        warnings = []
+        warnings_truncated = 0
+        coverage = _Coverage()
+
+    found = contract_findings_from_result(_Result(), [SECRET])
+    assert SECRET not in str(found.coverage)
+
+
+class _UnreadableIssue:
+    """An issue whose fields raise a non-AttributeError on read."""
+
+    message = "m"
+
+    def __getattr__(self, name):
+        raise TypeError(name)
+
+
+def test_malformed_contract_issue_drops_only_itself_and_logs(caplog):
+    from codemie_iac.plan_apply.errors import contract_issues_from_error
+
+    class _Err:
+        errors = [_UnreadableIssue(), _issue(state_id="s", message="kept")]
+
+    with caplog.at_level("WARNING"):
+        (report,) = contract_issues_from_error(_Err())
+    assert (report.state_id, report.message) == ("s", "kept")
+    assert "could not read contract issue" in caplog.text
+
+
+def _rejection_with_unreadable_parts():
+    """A rejection built inside the SDK handler, as the apply code does."""
+    from codemie_sdk.exceptions import ContractValidationError
+
+    class _Coverage:
+        def model_dump(self):
+            raise TypeError("sdk changed")
+
+    try:
+        raise ContractValidationError(
+            f"rejected {SECRET}",
+            errors=[_UnreadableIssue(), _issue(state_id="s", message="kept")],
+            warnings=[],
+            coverage=_Coverage(),
+        )
+    except ContractValidationError as exc:
+        return PlatformRejectionError(
+            "platform_rejection", "workflow", "w", exc, [SECRET]
+        )
+
+
+def test_projection_failure_log_never_carries_the_rejection_text(caplog):
+    with caplog.at_level("WARNING"):
+        error = _rejection_with_unreadable_parts()
+    assert [i.message for i in error.contract_issues] == ["kept"]
+    assert "could not read contract issue" in caplog.text
+    assert "could not read contract findings" in caplog.text
+    assert "TypeError" in caplog.text
+    assert SECRET not in caplog.text
+    assert not any(r.exc_info for r in caplog.records)
