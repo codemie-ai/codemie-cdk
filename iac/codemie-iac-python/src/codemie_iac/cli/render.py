@@ -32,6 +32,7 @@ from ..plan_apply import (
     Plan,
 )
 from ..plan_apply.errors import platform_detail, scrub
+from ..plan_apply.path_diff import ABSENT, PATH_DIFF_FIELDS, changed_paths, has_masked
 from .documents import InvalidDocumentError
 from .exit_status import ExitStatus
 from .target_config import ConfigError
@@ -72,6 +73,8 @@ def _emit_text(lines: list[str], secrets: Iterable[str]) -> str:
 
 
 def _val(value: Any) -> str:
+    if value is ABSENT:
+        return "-"
     return json.dumps(value, default=str, sort_keys=True)
 
 
@@ -96,6 +99,30 @@ def _plan_warning_lines(plan: Plan) -> list[str]:
     return lines
 
 
+MASKED_NOTE = "    note: MCP credential fields are masked; changes there are not listed"
+
+
+def _difference_lines(d: Any) -> list[str]:
+    """Changed paths for a path-diff field, else the full document and live values."""
+    paths = (
+        changed_paths(d.document_value, d.live_value)
+        if d.field in PATH_DIFF_FIELDS
+        else None
+    )
+    if paths is None:
+        return [
+            f"    document: {_val(d.document_value)}",
+            f"    live:     {_val(d.live_value)}",
+        ]
+    lines: list[str] = []
+    for path, document, live in paths:
+        lines += [f"    {path}", f"      document: {_val(document)}"]
+        lines.append(f"      live:     {_val(live)}")
+    if has_masked(d.document_value):
+        lines.append(MASKED_NOTE)
+    return lines
+
+
 def render_plan(
     plan: Plan,
     *,
@@ -109,8 +136,7 @@ def render_plan(
     lines = ["No differences." if plan.is_empty else "Differences:"]
     for d in plan.differences:
         lines.append(f"  {d.field}")
-        lines.append(f"    document: {_val(d.document_value)}")
-        lines.append(f"    live:     {_val(d.live_value)}")
+        lines += _difference_lines(d)
     lines += _plan_warning_lines(plan)
     return _emit_text(lines, secrets)
 
