@@ -36,13 +36,31 @@ def test_missing_on_platform_is_absent_and_platform_only_not_listed():
 def test_states_added_mid_list_later_not_reported():
     doc = {"states": [{"id": "a"}, {"id": "new", "n": 1}, {"id": "b"}]}
     live = {"states": [{"id": "a"}, {"id": "b"}]}
-    assert changed_paths(doc, live) == [("states[new]", {"id": "new", "n": 1}, ABSENT)]
+    assert changed_paths(doc, live) == [
+        ("states[new]", {"id": "new", "n": 1}, ABSENT),
+        ("states order", ["a", "new", "b"], ["a", "b"]),
+    ]
 
 
 def test_states_removed_mid_list():
     doc = {"states": [{"id": "a"}, {"id": "b"}]}
     live = {"states": [{"id": "a"}, {"id": "old"}, {"id": "b"}]}
-    assert changed_paths(doc, live) == [("states[old]", ABSENT, {"id": "old"})]
+    assert changed_paths(doc, live) == [
+        ("states[old]", ABSENT, {"id": "old"}),
+        ("states order", ["a", "b"], ["a", "old", "b"]),
+    ]
+
+
+def test_prepended_and_appended_state_give_different_plans():
+    live = {"states": [{"id": "a"}, {"id": "b"}]}
+    prepended = {"states": [{"id": "new"}, {"id": "a"}, {"id": "b"}]}
+    appended = {"states": [{"id": "a"}, {"id": "b"}, {"id": "new"}]}
+    assert changed_paths(prepended, live) != changed_paths(appended, live)
+    assert changed_paths(prepended, live)[-1] == (
+        "states order",
+        ["new", "a", "b"],
+        ["a", "b"],
+    )
 
 
 def test_states_as_mapping():

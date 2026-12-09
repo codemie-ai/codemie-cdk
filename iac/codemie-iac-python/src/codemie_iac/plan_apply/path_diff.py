@@ -78,8 +78,8 @@ def _walk_states(path: str, document: list, live: list, id_key: str) -> Iterator
     for state in live:
         if state[id_key] not in seen:
             yield f"{path}[{state[id_key]}]", ABSENT, state
-    document_order = [s[id_key] for s in document if s[id_key] in live_by_id]
-    live_order = [s[id_key] for s in live if s[id_key] in seen]
+    document_order = [s[id_key] for s in document]
+    live_order = [s[id_key] for s in live]
     if document_order != live_order:
         yield f"{path} order", document_order, live_order
 
