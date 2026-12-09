@@ -126,6 +126,13 @@ class FakeSkills(_Listing, FakeService):
         return self._call("list_categories")
 
 
+_UNSET: Any = object()
+
+
+def _opt(typed_errors: Any) -> dict[str, Any]:
+    return {} if typed_errors is _UNSET else {"typed_errors": typed_errors}
+
+
 class FakeWorkflows(_Listing, FakeService):
     DEFAULTS = {
         "create_workflow": {"id": "wf-1"},
@@ -133,11 +140,15 @@ class FakeWorkflows(_Listing, FakeService):
         "get": SimpleNamespace(id="wf-1"),
     }
 
-    def create_workflow(self, request):
-        return self._call("create_workflow", request)
+    # Configure with ``FakeWorkflows(create_workflow=WorkflowSaveResult(...))``
+    # or an exception instance such as ``ContractValidationError`` to raise it.
+    # ``typed_errors`` is recorded in ``Call.kwargs`` only when the caller
+    # passed it, so "no kwarg sent" stays distinguishable from ``False``.
+    def create_workflow(self, request, typed_errors=_UNSET):
+        return self._call("create_workflow", request, **_opt(typed_errors))
 
-    def update(self, workflow_id, request):
-        return self._call("update", workflow_id, request)
+    def update(self, workflow_id, request, typed_errors=_UNSET):
+        return self._call("update", workflow_id, request, **_opt(typed_errors))
 
     def get(self, workflow_id):
         return self._call("get", workflow_id)
