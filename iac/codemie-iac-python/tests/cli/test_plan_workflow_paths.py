@@ -91,8 +91,8 @@ def test_control_characters_in_a_path_never_reach_the_output():
     live = {"states": [{"id": "a\nfake line\x1b[31m", "task": "old"}]}
     text = _render(document, live)
     assert "\x1b" not in text
-    assert "    states[a fake line [31m].task" in text
-    assert "fake line" not in text.replace("fake line [31m", "")
+    assert 'states["a\\nfake line\\u001b[31m"].task' in text
+    assert len(text.splitlines()) == 5
 
 
 def test_masked_token_path_and_note_without_secret():

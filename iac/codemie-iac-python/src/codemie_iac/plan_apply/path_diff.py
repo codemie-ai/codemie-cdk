@@ -18,6 +18,7 @@ Used by the text ``plan`` view only: the walk reads the stored values of a
 ``Difference`` and never changes them.
 """
 
+import json
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -39,8 +40,21 @@ ABSENT = _Absent()
 Entry = tuple[str, Any, Any]
 
 
+_PATH_SYNTAX = frozenset('.[]"')
+
+
+def _label(key: Any) -> str:
+    """A key or state id as one path segment: plain unless it could be read as
+    path syntax or is not printable, then quoted (JSON string)."""
+    text = str(key)
+    plain = text.isprintable() and text.strip() == text and text
+    if plain and not _PATH_SYNTAX.intersection(text) and " " not in text:
+        return text
+    return json.dumps(text)
+
+
 def _join(prefix: str, key: Any) -> str:
-    return f"{prefix}.{key}" if prefix else str(key)
+    return f"{prefix}.{_label(key)}" if prefix else _label(key)
 
 
 def has_masked(value: Any) -> bool:
@@ -69,7 +83,7 @@ def _walk_states(path: str, document: list, live: list, id_key: str) -> Iterator
     live_by_id = {s[id_key]: s for s in live}
     seen = set()
     for state in document:
-        state_path = f"{path}[{state[id_key]}]"
+        state_path = f"{path}[{_label(state[id_key])}]"
         seen.add(state[id_key])
         if state[id_key] in live_by_id:
             yield from _walk_mapping(state_path, state, live_by_id[state[id_key]])
@@ -77,7 +91,7 @@ def _walk_states(path: str, document: list, live: list, id_key: str) -> Iterator
             yield state_path, state, ABSENT
     for state in live:
         if state[id_key] not in seen:
-            yield f"{path}[{state[id_key]}]", ABSENT, state
+            yield f"{path}[{_label(state[id_key])}]", ABSENT, state
     document_order = [s[id_key] for s in document]
     live_order = [s[id_key] for s in live]
     if document_order != live_order:

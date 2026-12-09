@@ -166,3 +166,34 @@ def test_empty_top_level_list_does_not_force_the_fallback():
 
 def test_empty_document_value_with_nothing_on_the_platform_is_not_a_change():
     assert changed_paths({"a": "", "b": []}, {"c": 1}) is None
+
+
+def test_a_dotted_key_and_its_nested_twin_get_different_labels():
+    doc = {"rules.timeout": 1, "rules": {"timeout": 2}}
+    live = {"rules.timeout": 9, "rules": {"timeout": 8}}
+    assert changed_paths(doc, live) == [
+        ('"rules.timeout"', 1, 9),
+        ("rules.timeout", 2, 8),
+    ]
+
+
+def test_state_ids_with_path_syntax_or_spaces_are_quoted():
+    doc = {
+        "states": [{"id": "a b", "n": 1}, {"id": "x]", "n": 1}, {"id": "ok", "n": 1}]
+    }
+    live = {
+        "states": [{"id": "a b", "n": 2}, {"id": "x]", "n": 2}, {"id": "ok", "n": 2}]
+    }
+    assert [p for p, _, _ in changed_paths(doc, live)] == [
+        'states["a b"].n',
+        'states["x]"].n',
+        "states[ok].n",
+    ]
+
+
+def test_simple_names_keep_the_short_form():
+    doc = {"states": [{"id": "review_1", "next": {"state_id": "end-2"}}]}
+    live = {"states": [{"id": "review_1", "next": {"state_id": "end-3"}}]}
+    assert changed_paths(doc, live) == [
+        ("states[review_1].next.state_id", "end-2", "end-3")
+    ]
