@@ -84,8 +84,10 @@ def _document(raw, path):
     return single_document(read_bundle(path))
 
 
-def _plan_text(tmp_path, edit):
+def _plan_text(tmp_path, edit, base=None):
     raw = yaml.safe_load(WORKFLOW)
+    if base:
+        base(raw["spec"]["workflow"])
     original = _document(raw, tmp_path / "original.yaml")
     live = {
         "name": "demo",
@@ -130,3 +132,43 @@ def test_added_state_is_named_by_id_and_later_states_stay_quiet(tmp_path):
     assert "      live:     -" in text
     assert "states[work_1]" not in text
     assert "states[split_1]" not in text
+
+
+def _with_mcp_server(workflow):
+    workflow["assistants"]["worker"]["mcp_servers"] = [
+        {"name": "srv", "config": {"command": "npx", "args": ["foo-server"]}}
+    ]
+
+
+def _change_mcp_args(workflow):
+    workflow["assistants"]["worker"]["mcp_servers"][0]["config"]["args"] = [
+        "bar-server"
+    ]
+
+
+def test_change_only_in_a_masked_mcp_field_prints_the_note_alone(tmp_path):
+    text = _plan_text(tmp_path, _change_mcp_args, base=_with_mcp_server)
+    assert "note: MCP credential fields are masked" in text
+    assert "document:" not in text
+    assert "foo-server" not in text and "bar-server" not in text
+
+
+def test_masked_mcp_change_with_a_state_change_lists_the_path_and_the_note(tmp_path):
+    def edit(workflow):
+        _change_mcp_args(workflow)
+        workflow["states"][1]["next"]["state_id"] = "split_1"
+
+    text = _plan_text(tmp_path, edit, base=_with_mcp_server)
+    assert "states[work_1].next.state_id" in text
+    assert "note: MCP credential fields are masked" in text
+
+
+def test_note_is_printed_when_only_the_platform_side_is_masked(tmp_path):
+    def edit(workflow):
+        workflow["assistants"]["worker"]["mcp_servers"] = [
+            {"name": "srv", "mcp_config_id": "cfg-1"}
+        ]
+
+    text = _plan_text(tmp_path, edit, base=_with_mcp_server)
+    assert "note: MCP credential fields are masked" in text
+    assert "foo-server" not in text

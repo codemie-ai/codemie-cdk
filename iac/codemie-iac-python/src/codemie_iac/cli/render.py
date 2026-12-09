@@ -21,7 +21,7 @@ output is additionally passed through ``scrub()`` with any extra ``secrets``.
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -115,25 +115,44 @@ def _plan_warning_lines(plan: Plan) -> list[str]:
 MASKED_NOTE = "    note: MCP credential fields are masked; changes there are not listed"
 
 
-def _difference_lines(d: Any) -> list[str]:
-    """Changed paths for a path-diff field, else the full document and live values."""
-    paths = (
-        changed_paths(d.document_value, d.live_value)
-        if d.field in PATH_DIFF_FIELDS
-        else None
-    )
-    if paths is None:
-        return [
-            f"    document: {_val(d.document_value)}",
-            f"    live:     {_val(d.live_value)}",
-        ]
+def _full_value_lines(d: Any) -> list[str]:
+    return [
+        f"    document: {_val(d.document_value)}",
+        f"    live:     {_val(d.live_value)}",
+    ]
+
+
+def _path_lines(paths: list[tuple[str, Any, Any]]) -> list[str]:
     lines: list[str] = []
     for path, document, live in paths:
         lines += [f"    {path}", f"      document: {_val(document)}"]
         lines.append(f"      live:     {_val(live)}")
-    if has_masked(d.document_value):
-        lines.append(MASKED_NOTE)
     return lines
+
+
+def _difference_lines(d: Any) -> list[str]:
+    """Changed paths for a path-diff field, else the full document and live values.
+
+    For a structured path-diff field, a masked value on either side adds the note.
+    Values that are identical once masked print the note alone: the only change
+    is one the plan cannot show.
+    """
+    if d.field not in PATH_DIFF_FIELDS:
+        return _full_value_lines(d)
+    structured = isinstance(d.document_value, Mapping) and isinstance(
+        d.live_value, Mapping
+    )
+    note = (
+        [MASKED_NOTE]
+        if structured and (has_masked(d.document_value) or has_masked(d.live_value))
+        else []
+    )
+    paths = changed_paths(d.document_value, d.live_value)
+    if paths is not None:
+        return _path_lines(paths) + note
+    if note and d.document_value == d.live_value:
+        return note
+    return _full_value_lines(d) + note
 
 
 def render_plan(

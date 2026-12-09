@@ -77,6 +77,15 @@ def test_whole_field_values_fall_back_to_full_output():
     assert '    document: "raw: ["' in text
 
 
+def test_fallback_with_masked_values_keeps_the_blobs_and_adds_the_note():
+    document = {"a": 1, "x": {"k": "[redacted]"}}
+    live = {"a": 1, "x": {"k": "[redacted]"}, "extra": 5}
+    text = _render(document, live)
+    assert '    document: {"a": 1, "x": {"k": "[redacted]"}}' in text
+    assert '"extra": 5' in text
+    assert "note: MCP credential fields are masked" in text
+
+
 def test_masked_token_path_and_note_without_secret():
     doc = {
         "assistants": {"a": {"mcp_servers": [{"env": "[redacted]"}]}},
