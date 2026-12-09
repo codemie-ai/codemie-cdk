@@ -105,5 +105,46 @@ def test_identity_key_applies_only_at_top_level():
     assert [p for p, _, _ in changed_paths(doc, live)] == ["outer.states"]
 
 
-def test_empty_document_value_against_live_value_falls_back():
-    assert changed_paths({"a": "", "b": 1}, {"a": "x", "b": 2}) is None
+def test_value_the_document_empties_is_listed_with_the_live_value():
+    doc = {"a": "", "b": 1}
+    live = {"a": "x", "b": 2}
+    assert changed_paths(doc, live) == [("a", "", "x"), ("b", 1, 2)]
+
+
+def test_value_the_document_empties_below_the_top_level_is_listed():
+    doc = {
+        "states": [
+            {"id": "a", "task": "t", "next": {"state_id": "b", "condition": ""}},
+            {"id": "b", "task": "x"},
+        ]
+    }
+    live = {
+        "states": [
+            {"id": "a", "task": "t", "next": {"state_id": "b", "condition": "flag"}},
+            {"id": "b", "task": "y"},
+        ]
+    }
+    assert changed_paths(doc, live) == [
+        ("states[a].next.condition", "", "flag"),
+        ("states[b].task", "x", "y"),
+    ]
+
+
+def test_empty_live_value_is_not_shown_as_missing():
+    assert changed_paths({"a": "t", "b": 1}, {"a": "", "b": 2}) == [
+        ("a", "t", ""),
+        ("b", 1, 2),
+    ]
+
+
+def test_empty_top_level_list_does_not_force_the_fallback():
+    doc = {"tools": [], "states": [{"id": "a", "task": "new"}]}
+    live = {"tools": [{"name": "x"}], "states": [{"id": "a", "task": "old"}]}
+    assert changed_paths(doc, live) == [
+        ("tools", [], [{"name": "x"}]),
+        ("states[a].task", "new", "old"),
+    ]
+
+
+def test_empty_document_value_with_nothing_on_the_platform_is_not_a_change():
+    assert changed_paths({"a": "", "b": []}, {"c": 1}) is None

@@ -86,7 +86,8 @@ def _walk_states(path: str, document: list, live: list, id_key: str) -> Iterator
 
 def _walk_value(path: str, key: Any, document: Any, live: Any) -> Iterator[Entry]:
     if live is ABSENT:
-        yield path, document, ABSENT
+        if _canon(document) is not None:
+            yield path, document, ABSENT
     elif isinstance(document, Mapping) and isinstance(live, Mapping):
         yield from _walk_mapping(path, document, live)
     elif (
@@ -112,8 +113,5 @@ def changed_paths(document: Any, live: Any) -> list[Entry] | None:
     """
     if not (isinstance(document, Mapping) and isinstance(live, Mapping)):
         return None
-    canon_document, canon_live = _canon(document) or {}, _canon(live) or {}
-    if any(k not in canon_document and k in canon_live for k in document):
-        return None
-    found = list(_walk_mapping("", canon_document, canon_live))
+    found = list(_walk_mapping("", document, live))
     return found or None
