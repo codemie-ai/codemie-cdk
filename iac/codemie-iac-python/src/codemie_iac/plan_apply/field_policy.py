@@ -62,8 +62,7 @@ _ASSISTANT = _policy(
     "is_verified marketplace_status marketplace_decision_reason "
     # Derived by the platform from the model settings.
     "effective_llm_model_reason "
-    # Sub-assistants as the detail returns them; ``assistant_ids`` is the
-    # authored field and carries the same information.
+    # Read-only expansion of ``assistant_ids`` in the assistant detail.
     "nested_assistants",
     comparable="name description icon_url system_prompt project llm_model_type "
     "toolkits conversation_starters shared is_react is_global slug temperature "
@@ -83,7 +82,9 @@ _SKILL = _policy(
 )
 
 _WORKFLOW = _policy(
-    deny="id created_date update_date created_by display_name required_variables headroom_config",
+    deny="id created_date update_date created_by display_name required_variables "
+    # Response-only in the SDK; no WorkflowSpec field authors it.
+    "headroom_config",
     comparable="project name description yaml_config mode shared icon_url start_hint",
 )
 
