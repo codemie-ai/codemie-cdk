@@ -86,6 +86,15 @@ def test_fallback_with_masked_values_keeps_the_blobs_and_adds_the_note():
     assert "note: MCP credential fields are masked" in text
 
 
+def test_control_characters_in_a_path_never_reach_the_output():
+    document = {"states": [{"id": "a\nfake line\x1b[31m", "task": "new"}]}
+    live = {"states": [{"id": "a\nfake line\x1b[31m", "task": "old"}]}
+    text = _render(document, live)
+    assert "\x1b" not in text
+    assert "    states[a fake line [31m].task" in text
+    assert "fake line" not in text.replace("fake line [31m", "")
+
+
 def test_masked_token_path_and_note_without_secret():
     doc = {
         "assistants": {"a": {"mcp_servers": [{"env": "[redacted]"}]}},

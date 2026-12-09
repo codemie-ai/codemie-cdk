@@ -125,7 +125,7 @@ def _full_value_lines(d: Any) -> list[str]:
 def _path_lines(paths: list[tuple[str, Any, Any]]) -> list[str]:
     lines: list[str] = []
     for path, document, live in paths:
-        lines += [f"    {path}", f"      document: {_val(document)}"]
+        lines += [f"    {_plain(path)}", f"      document: {_val(document)}"]
         lines.append(f"      live:     {_val(live)}")
     return lines
 
