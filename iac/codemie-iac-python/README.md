@@ -168,22 +168,6 @@ The JSON Schema (`document_json_schema()`) is generated from the models, so it
 lists the two entry forms (`PointerEntry`, `ValueEntry`).
 See `examples/simple/integration_webhook.yaml` for a webhook that names a workflow.
 
-### Temporary SDK dependency
-
-`pyproject.toml` currently pins `codemie-sdk-python` as a relative path
-dependency on a local `codemie-sdk` checkout, which must sit beside this
-repository. This is temporary: the draft PR must not be marked ready or
-released until it is replaced. To restore it, put back an exact pin on the
-released SDK version that carries `SECRET_KEYS`, `is_secret_key`,
-and `RESOURCE_KEYS`:
-
-```toml
-codemie-sdk-python = "<released SDK version>"
-```
-
-in `pyproject.toml` (replacing the path entry), regenerate `poetry.lock`, then
-rerun the test suite.
-
 ### Finding things by name inside a bundle
 
 ```python
