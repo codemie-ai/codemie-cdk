@@ -382,3 +382,349 @@ def test_bulk_declined_create_gives_two_and_scrubs_secret(tmp_path, monkeypatch)
     assert status == ExitStatus.APPLY_FAILED
     assert "not saved" in text
     assert SECRET not in text
+
+
+# --- save-time contract findings in the output --------------------------------
+
+
+def _wf_run(tmp_path, client, json_output=False, **engine):
+    from tests.plan_apply.test_single_entity_apply import _contract_wf
+
+    return _run(
+        _write(tmp_path / "w.yaml", _contract_wf(**engine)),
+        client=client,
+        json_output=json_output,
+    )
+
+
+def _wf_client_with(result):
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    return FakeClient(workflows=FakeWorkflows(create_workflow=result))
+
+
+def _extra_integration_warning():
+    from codemie_sdk.models.workflow_validation import ContractIssue
+
+    return ContractIssue(kind="integration", state_id="zz", message="not shown")
+
+
+def test_single_apply_text_shows_warnings_truncation_and_coverage(tmp_path):
+    from tests.plan_apply.test_single_entity_apply import _save_result
+
+    client = _wf_client_with(_save_result([_extra_integration_warning()]))
+    status, text = _wf_run(tmp_path, client, save_validation="warn")
+    assert status == ExitStatus.SUCCESS
+    lines = text.splitlines()
+    assert lines[0].startswith("created")
+    assert "  warning: s [UNVERIFIED] m" in lines
+    assert "  warnings truncated: 3" in lines
+    assert any("coverage" in line and "total_states" in line for line in lines)
+    assert "not shown" not in text and "zz" not in text
+
+
+def test_single_apply_json_shows_only_contract_validation_warnings(tmp_path):
+    from tests.plan_apply.test_single_entity_apply import _save_result
+
+    client = _wf_client_with(_save_result([_extra_integration_warning()]))
+    status, text = _wf_run(tmp_path, client, json_output=True, save_validation="warn")
+    data = json.loads(text)
+    assert status == 0
+    assert [w["message"] for w in data["contract"]["warnings"]] == ["m"]
+    assert data["contract"]["warnings_truncated"] == 3
+    assert data["contract"]["coverage"]["total_states"] == 2
+
+
+def test_legacy_workflow_output_is_unchanged(tmp_path):
+    status, text = _wf_run(tmp_path, FakeClient(), json_output=False)
+    assert status == 0
+    assert text == "created (id: wf-1)\n"
+    _, data = _wf_run(tmp_path, FakeClient(), json_output=True)
+    assert "contract" not in json.loads(data)
+
+
+def _contract_rejection():
+    from tests.plan_apply.test_error_reporting import _contract_error
+
+    return _contract_error()
+
+
+def test_contract_rejection_prints_one_line_per_issue_and_json_issues(tmp_path):
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    exc = _contract_rejection()
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=exc))
+    status, text = _wf_run(tmp_path, client, save_validation="warn")
+    assert status == ExitStatus.APPLY_FAILED == 2
+    issue = [x for x in text.splitlines() if "input_schema.x" in x]
+    assert len(issue) == 2
+    assert "s1" in issue[0] and "states[0]" in issue[0] and "7" in issue[0]
+    assert "[ERROR]" in issue[0]
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=exc))
+    status, text = _wf_run(tmp_path, client, json_output=True, save_validation="warn")
+    data = json.loads(text)
+    assert status == 2
+    assert len(data["contract_issues"]) == 2
+    assert data["structured_errors"] is None
+
+
+# --- directory apply: a contract rejection stops the run -----------------------
+
+
+def _named_contract_wf(name):
+    from codemie_sdk.builders.workflow.definition import WorkflowDefinition
+    from codemie_sdk.models.workflow import WorkflowMode
+
+    from codemie_iac.envelope import Document, DocumentKind, DocumentMeta
+    from codemie_iac.specs.workflow import WorkflowSpec
+
+    definition = WorkflowDefinition(
+        name=name,
+        description="d",
+        mode=WorkflowMode.SEQUENTIAL,
+        save_validation="warn",
+    )
+    return Document(
+        version="v1",
+        meta=DocumentMeta(kind=DocumentKind.WORKFLOW, name=name),
+        spec=WorkflowSpec(workflow=definition),
+    )
+
+
+def _directory_with_rejected_second_workflow(tmp_path):
+    from tests.plan_apply.fakes import FakeWorkflows
+    from tests.plan_apply.test_single_entity_apply import _save_result
+
+    ok, rejection = _save_result(), _contract_rejection()
+
+    class _Workflows(FakeWorkflows):
+        def create_workflow(self, request, typed_errors=True):
+            self.responses["create_workflow"] = (
+                ok if request.name == "wf-a" else rejection
+            )
+            return super().create_workflow(request, typed_errors=typed_errors)
+
+    _write(tmp_path / "a.yaml", _named_contract_wf("wf-a"))
+    _write(tmp_path / "b.yaml", _named_contract_wf("wf-b"))
+    _write(tmp_path / "c.yaml", _named_contract_wf("wf-c"))
+    workflows = _Workflows()
+    return FakeClient(workflows=workflows), workflows
+
+
+def test_directory_contract_rejection_keeps_prior_findings_and_stops(tmp_path):
+    client, workflows = _directory_with_rejected_second_workflow(tmp_path)
+    status, text = _run(tmp_path, client=client)
+    assert status == ExitStatus.APPLY_FAILED
+    assert "    warning: s [UNVERIFIED] m" in text.splitlines()
+    assert any("coverage" in line for line in text.splitlines())
+    assert len([x for x in text.splitlines() if "input_schema.x" in x]) == 2
+    assert len(workflows.calls_to("create_workflow")) == 2
+
+
+def test_directory_contract_rejection_json_has_both(tmp_path):
+    client, _ = _directory_with_rejected_second_workflow(tmp_path)
+    status, text = _run(tmp_path, client=client, json_output=True)
+    data = json.loads(text)
+    assert status == 2
+    assert len(data["created"]) == 1
+    assert data["created"][0]["contract"]["warnings"][0]["message"] == "m"
+    assert data["created"][0]["contract"]["coverage"]["total_states"] == 2
+    assert len(data["failed"]["contract_issues"]) == 2
+
+
+# --- findings returned with a contract rejection -------------------------------
+
+
+def _rejection_with_findings():
+    from tests.plan_apply.test_error_reporting import _contract_error_with_findings
+
+    return _contract_error_with_findings()
+
+
+def _rejecting_client():
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    return FakeClient(
+        workflows=FakeWorkflows(create_workflow=_rejection_with_findings())
+    )
+
+
+def test_contract_rejection_prints_findings_after_the_issues(tmp_path):
+    status, text = _wf_run(tmp_path, _rejecting_client(), save_validation="strict")
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    issues = [i for i, x in enumerate(lines) if x.startswith("  error: s1")]
+    warning = next(
+        i
+        for i, x in enumerate(lines)
+        if x.startswith("  warning: s2 input_schema.y [UNVERIFIED]")
+    )
+    truncated = lines.index("  warnings truncated: 3")
+    coverage = next(i for i, x in enumerate(lines) if x.startswith("  coverage: "))
+    assert len(issues) == 2
+    assert max(issues) < warning < truncated < coverage
+    assert "not shown" not in text
+
+
+def test_contract_rejection_json_has_findings(tmp_path):
+    status, text = _wf_run(
+        tmp_path, _rejecting_client(), json_output=True, save_validation="strict"
+    )
+    data = json.loads(text)
+    assert status == ExitStatus.APPLY_FAILED
+    assert len(data["contract_issues"]) == 2
+    assert [w["state_id"] for w in data["contract"]["warnings"]] == ["s2"]
+    assert data["contract"]["warnings_truncated"] == 3
+    assert data["contract"]["coverage"]["total_states"] == 2
+
+
+def test_contract_rejection_without_findings_omits_contract_in_json(tmp_path):
+    from tests.plan_apply.fakes import FakeWorkflows
+
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=_contract_rejection()))
+    _, text = _wf_run(tmp_path, client, json_output=True, save_validation="strict")
+    assert "contract" not in json.loads(text)
+
+
+def _directory_rejected_with_findings(tmp_path):
+    _write(tmp_path / "a.yaml", _named_contract_wf("wf-a"))
+    return _rejecting_client()
+
+
+def test_directory_contract_rejection_prints_findings(tmp_path):
+    client = _directory_rejected_with_findings(tmp_path)
+    status, text = _run(tmp_path, client=client)
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    failed = next(i for i, x in enumerate(lines) if x.startswith("failed: "))
+    assert any(x.startswith("  warning: s2") for x in lines[failed:])
+    assert "  warnings truncated: 3" in lines[failed:]
+    assert any(x.startswith("  coverage: ") for x in lines[failed:])
+
+
+def test_directory_contract_rejection_json_has_findings(tmp_path):
+    client = _directory_rejected_with_findings(tmp_path)
+    _, text = _run(tmp_path, client=client, json_output=True)
+    failed = json.loads(text)["failed"]
+    assert [w["state_id"] for w in failed["contract"]["warnings"]] == ["s2"]
+    assert failed["contract"]["warnings_truncated"] == 3
+
+
+# --- a typed, non-contract rejection through the real SDK ----------------------
+
+
+_FIELD_LINES = [
+    "  - s1: assistant_id: Resource not found (line 7): "
+    "Assistant 'asst-x' does not exist",
+    "  - s2: tool_id: Resource not found (line 12): Tool 'tool-y' does not exist",
+]
+
+
+def _rejection_body():
+    return {
+        "error": {
+            "message": "Workflow Configuration error",
+            "details": {
+                "error_type": "resource_validation",
+                "message": "Configuration references unavailable resources",
+                "errors": [
+                    {
+                        "id": "e-1",
+                        "message": "Resource not found",
+                        "details": "Assistant 'asst-x' does not exist",
+                        "state_id": "s1",
+                        "path": "assistant_id",
+                        "config_line": 7,
+                    },
+                    {
+                        "id": "e-2",
+                        "message": "Resource not found",
+                        "details": "Tool 'tool-y' does not exist",
+                        "state_id": "s2",
+                        "path": "tool_id",
+                        "config_line": 12,
+                    },
+                ],
+            },
+            "help": "",
+        }
+    }
+
+
+def _real_workflow_service(monkeypatch, live=None, saves=None):
+    """The SDK's own service; only ``HTTPAdapter.send`` is replaced. GET
+    answers with ``live`` (or 404), anything else with the typed 400, unless
+    ``saves`` maps the method to a ``(status, payload)`` to answer instead."""
+    import requests
+    from codemie_sdk.services.workflow import WorkflowService
+
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        sent.append(request)
+        response = requests.Response()
+        response.url = request.url
+        response.request = request
+        response.headers["Content-Type"] = "application/json"
+        if request.method in (saves or {}):
+            response.status_code, payload = saves[request.method]
+        elif request.method == "GET" and live is not None:
+            response.status_code = 200
+            payload = live
+        else:
+            response.status_code = 404 if request.method == "GET" else 400
+            payload = _rejection_body()
+        response._content = json.dumps(payload).encode()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    return WorkflowService("https://codemie.example.com", "token"), sent
+
+
+def test_typed_non_contract_rejection_through_the_real_workflow_service(
+    tmp_path, monkeypatch
+):
+    """Only the transport is replaced: the request and the error are the SDK's."""
+    service, sent = _real_workflow_service(monkeypatch)
+    status, text = _wf_run(
+        tmp_path, FakeClient(workflows=service), save_validation="strict"
+    )
+
+    (request,) = sent
+    assert request.method == "POST"
+    assert request.url == "https://codemie.example.com/v1/workflows?error_format=json"
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    assert lines[0] == "error: workflow/wf [platform_rejection]"
+    assert lines[2:] == _FIELD_LINES
+
+
+def test_typed_non_contract_rejection_on_update_through_the_real_workflow_service(
+    tmp_path, monkeypatch
+):
+    from tests.plan_apply.test_single_entity_apply import _contract_wf
+
+    live = {
+        "id": "wf-1",
+        "project": "proj",
+        "name": "wf",
+        "description": "old description",
+        "mode": "Sequential",
+        "yaml_config": "states: []",
+    }
+    service, sent = _real_workflow_service(monkeypatch, live=live)
+    status, text = _run(
+        _write(tmp_path / "w.yaml", _contract_wf(save_validation="strict")),
+        "wf-1",
+        FakeClient(workflows=service),
+    )
+
+    put = [r for r in sent if r.method == "PUT"]
+    assert [r.method for r in sent][-1] == "PUT" and len(put) == 1
+    assert put[0].url == (
+        "https://codemie.example.com/v1/workflows/wf-1?error_format=json"
+    )
+    assert status == ExitStatus.APPLY_FAILED
+    lines = text.splitlines()
+    assert lines[0] == "error: workflow/wf [platform_rejection]"
+    assert lines[2:] == _FIELD_LINES

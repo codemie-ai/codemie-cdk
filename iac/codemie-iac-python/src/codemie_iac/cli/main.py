@@ -25,7 +25,7 @@ from .commands.export import export_command
 from .commands.plan import plan_command
 from .exit_status import ExitStatus
 from .init_command import init_command
-from .render import render_error
+from .render import render_error, write_text
 from .target_config import ConfigError, TargetConfig
 
 __all__ = ["main"]
@@ -117,7 +117,7 @@ def _parse(argv: Optional[Sequence[str]]) -> Optional[argparse.Namespace]:
 def _fail(exc: Exception, args: argparse.Namespace, status: ExitStatus) -> ExitStatus:
     # export's stdout is the document, so its errors must not land there.
     stream = sys.stderr if args.command == "export" else sys.stdout
-    stream.write(render_error(exc, json_output=args.json, status=status))
+    write_text(stream, render_error(exc, json_output=args.json, status=status))
     return status
 
 

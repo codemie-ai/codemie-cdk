@@ -22,6 +22,9 @@ from .bulk_create import (
 from .credentials import EnvCredentialResolver, SecretValue
 from .errors import (
     ApplyError,
+    ContractFindings,
+    ContractIssueReport,
+    ContractWarningReport,
     FieldError,
     PlatformRejectionError,
     UnresolvableCredentialError,
@@ -49,6 +52,9 @@ __all__ = [
     "BulkCreateReport",
     "BulkCreator",
     "CannotCompare",
+    "ContractFindings",
+    "ContractIssueReport",
+    "ContractWarningReport",
     "CreatedEntity",
     "SkippedEntity",
     "DependencyGraph",

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from .config_model import ENVIRONMENT_KEYS, ConfigError
+from .render import write_text
 from .target_config import DEFAULT_CONFIG_PATH
 
 __all__ = ["init_command", "render_template"]
@@ -95,7 +96,7 @@ def init_command(
     path = Path(config_path or DEFAULT_CONFIG_PATH)
     (_replace if force else _create)(path, render_template())
     if json_output:
-        out.write(json.dumps({"path": str(path)}) + "\n")
+        write_text(out, json.dumps({"path": str(path)}) + "\n")
     else:
-        out.write(f"Wrote {path}\n")
+        write_text(out, f"Wrote {path}\n")
     return 0

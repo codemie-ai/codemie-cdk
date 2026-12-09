@@ -57,13 +57,13 @@ _ASSISTANT = _policy(
     deny="id created_by system_prompt_history created_date updated_date creator "
     "user_abilities display_name version_count unique_users_count "
     "unique_likes_count unique_dislikes_count clone_count effective_llm_model_reason "
-    # Detail-only expansion of assistant_ids, which is the authored field.
-    "nested_assistants "
     # Marketplace review state is set by reviewers, not by the document.
     # Response-only: the create and update requests do not accept them.
     "is_verified marketplace_status marketplace_decision_reason "
     # Derived by the platform from the model settings.
-    "effective_llm_model_reason",
+    "effective_llm_model_reason "
+    # Read-only expansion of ``assistant_ids`` in the assistant detail.
+    "nested_assistants",
     comparable="name description icon_url system_prompt project llm_model_type "
     "toolkits conversation_starters shared is_react is_global slug temperature "
     "top_p tools_tokens_size_limit context mcp_servers assistant_ids "
@@ -82,8 +82,8 @@ _SKILL = _policy(
 )
 
 _WORKFLOW = _policy(
-    # headroom_config is response-only: the workflow requests do not accept it.
     deny="id created_date update_date created_by display_name required_variables "
+    # Response-only in the SDK; no WorkflowSpec field authors it.
     "headroom_config",
     comparable="project name description yaml_config mode shared icon_url start_hint",
 )

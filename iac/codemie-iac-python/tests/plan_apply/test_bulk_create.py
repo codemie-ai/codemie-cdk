@@ -687,3 +687,39 @@ def test_two_categories_of_one_name_are_rejected_before_any_call():
 
     assert exc.value.error_type == "duplicate_document"
     assert client.categories.calls == []
+
+
+def test_directory_create_keeps_contract_findings_on_the_created_entity():
+    from codemie_sdk.builders.workflow.definition import WorkflowDefinition
+    from codemie_sdk.models.workflow import WorkflowMode
+    from codemie_sdk.models.workflow_validation import (
+        ContractIssue,
+        WorkflowSaveResult,
+    )
+
+    from codemie_iac.specs.workflow import WorkflowSpec
+
+    from .fakes import FakeWorkflows
+
+    def wf(**engine):
+        definition = WorkflowDefinition(
+            name="wf", description="d", mode=WorkflowMode.SEQUENTIAL, **engine
+        )
+        return _doc(DocumentKind.WORKFLOW, "wf", WorkflowSpec(workflow=definition))
+
+    result = WorkflowSaveResult(
+        {"id": "wf-1"},
+        warnings=[ContractIssue(kind="contract_validation", message="m")],
+        warnings_truncated=2,
+    )
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=result))
+    report = BulkCreator(client).create_all([wf(save_validation="warn")], TARGET)
+    (entity,) = report.created
+    assert entity.id == "wf-1" and entity.contract.warnings_truncated == 2
+    assert entity.model_dump()["contract"]["warnings"][0]["message"] == "m"
+
+    client = FakeClient(workflows=FakeWorkflows(create_workflow=result))
+    (plain,) = BulkCreator(client).create_all([wf()], TARGET).created
+    assert plain.contract is None and "contract" not in plain.model_dump()
+    (asst,) = BulkCreator(FakeClient()).create_all([_assistant("a")], TARGET).created
+    assert "contract" not in asst.model_dump()

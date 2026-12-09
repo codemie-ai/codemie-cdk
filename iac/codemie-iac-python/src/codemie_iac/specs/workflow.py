@@ -25,6 +25,27 @@ from .datasource import _is_auth_config_secret, _literal_secret_paths
 from .integration import CredentialRefEntry
 
 
+def declares_save_time_contract(spec: "WorkflowSpec") -> bool:
+    """Whether a workflow opts in to save-time contract validation.
+
+    True for a non-None workflow ``save_validation`` or
+    ``require_input_contracts`` (an explicit ``false`` counts), or a non-None
+    ``input_schema``/``save_validation`` on any state. ``None`` values (what a
+    rewritten YAML dumps for unset keys) and ``runtime_validation`` alone do
+    not.
+    """
+    workflow = spec.workflow
+    if (
+        workflow.save_validation is not None
+        or workflow.require_input_contracts is not None
+    ):
+        return True
+    return any(
+        state.input_schema is not None or state.save_validation is not None
+        for state in workflow.states
+    )
+
+
 class WorkflowSpec(BaseModel):
     """Wraps a workflow's typed definition for IaC documents.
 

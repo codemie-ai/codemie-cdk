@@ -870,3 +870,119 @@ def test_apply_category_duplicate_rejection_on_create_is_a_platform_rejection():
     )
     with pytest.raises(PlatformRejectionError):
         _planner(client).apply(_category_doc(), None, TARGET)
+
+
+# --- save-time contract findings on the result ------------------------------
+
+
+def _contract_wf(**engine):
+    from codemie_sdk.builders.workflow.definition import WorkflowDefinition
+    from codemie_sdk.models.workflow import WorkflowMode
+
+    from codemie_iac.specs.workflow import WorkflowSpec
+
+    definition = WorkflowDefinition(
+        name="wf", description="d", mode=WorkflowMode.SEQUENTIAL, **engine
+    )
+    return _doc(DocumentKind.WORKFLOW, "wf", WorkflowSpec(workflow=definition))
+
+
+def _save_result(extra_warnings=()):
+    from codemie_sdk.models.workflow_validation import (
+        ContractCoverage,
+        ContractIssue,
+        WorkflowSaveResult,
+    )
+
+    return WorkflowSaveResult(
+        {"id": "wf-1"},
+        warnings=[
+            ContractIssue(
+                kind="contract_validation",
+                state_id="s",
+                outcome="UNVERIFIED",
+                message="m",
+            ),
+            *extra_warnings,
+        ],
+        coverage=ContractCoverage(validated_states=1, total_states=2),
+        warnings_truncated=3,
+    )
+
+
+def _wf_client(create=None, update=None, live=None):
+    from .fakes import FakeWorkflows
+
+    kw = {}
+    if create is not None:
+        kw["create_workflow"] = create
+    if update is not None:
+        kw["update"] = update
+    if live is not None:
+        kw["get"] = live
+    return FakeClient(workflows=FakeWorkflows(**kw))
+
+
+def test_opted_in_create_carries_findings():
+    client = _wf_client(create=_save_result())
+    result = _planner(client).apply(_contract_wf(save_validation="warn"), None, TARGET)
+    assert result.id == "wf-1" and result.created is True
+    assert [w.message for w in result.contract.warnings] == ["m"]
+    assert result.contract.warnings[0].kind == "contract_validation"
+    assert result.contract.warnings_truncated == 3
+    assert result.contract.coverage["total_states"] == 2
+    assert "contract" in result.model_dump()
+
+
+def test_opted_in_changed_update_carries_findings():
+    live = SimpleNamespace(id="wf-1", name="wf", icon_url=None)
+    client = _wf_client(update=_save_result(), live=live)
+    doc = _contract_wf(require_input_contracts=False)
+    result = _planner(client).apply(doc, "wf-1", TARGET, force=True)
+    assert result.id == "wf-1" and result.created is False
+    assert result.contract.warnings_truncated == 3
+
+
+def test_unchanged_update_has_no_findings():
+    from .fakes import FakeWorkflows
+
+    client = _wf_client(update=_save_result())
+    planner = _planner(client)
+    doc = _contract_wf(save_validation="warn")
+    planner._plan = lambda *a, **k: SimpleNamespace(
+        is_empty=True, cannot_compare=[], differences=[]
+    )
+    result = planner.apply(doc, "wf-1", TARGET)
+    assert result.changed is False and result.contract is None
+    assert "contract" not in result.model_dump()
+    assert client.workflows.calls_to("update") == []
+    assert FakeWorkflows  # keep the import used
+
+
+@pytest.mark.parametrize(
+    "engine", [{}, {"runtime_validation": "warn"}], ids=["keyless", "runtime-only"]
+)
+def test_not_opted_in_workflow_output_is_legacy(engine):
+    client = _wf_client(create=_save_result())
+    result = _planner(client).apply(_contract_wf(**engine), None, TARGET)
+    assert result.contract is None
+    assert result.model_dump() == ApplyResult(id="wf-1", created=True).model_dump()
+    assert "contract" not in result.model_dump()
+
+
+def test_malformed_warnings_after_save_keep_the_id():
+    class Weird(dict):
+        warnings = "not a list"
+        warnings_truncated = object()
+        coverage = 5
+
+    client = _wf_client(create=Weird({"id": "wf-1"}))
+    result = _planner(client).apply(_contract_wf(save_validation="warn"), None, TARGET)
+    assert result.id == "wf-1" and result.created is True
+    assert "contract" not in result.model_dump()
+
+
+def test_non_workflow_result_is_unchanged():
+    result = _planner(FakeClient()).apply(_assistant(), None, TARGET)
+    assert result.contract is None
+    assert result.model_dump() == ApplyResult(id="asst-1", created=True).model_dump()

@@ -21,7 +21,7 @@ from typing import Any, TextIO
 from ...plan_apply import EnvCredentialResolver, Plan, SingleEntityPlanner
 from ..documents import read_bundle, single_document
 from ..exit_status import ExitStatus, exit_status_for
-from ..render import render_error, render_plan
+from ..render import render_error, render_plan, write_text
 from ..target_config import ConfigError
 
 __all__ = ["plan_command"]
@@ -65,8 +65,8 @@ def plan_command(
         plan = _compute_plan(file, entity_id, project, client, environ)
     except Exception as exc:  # noqa: BLE001 - unmapped errors become APPLY_FAILED
         status = exit_status_for(exc, default=ExitStatus.APPLY_FAILED)
-        out.write(render_error(exc, json_output=json_output, status=status))
+        write_text(out, render_error(exc, json_output=json_output, status=status))
         return status
     status = _plan_status(plan)
-    out.write(render_plan(plan, json_output=json_output, status=status))
+    write_text(out, render_plan(plan, json_output=json_output, status=status))
     return status
