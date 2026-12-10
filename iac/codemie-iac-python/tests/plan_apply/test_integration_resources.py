@@ -145,7 +145,58 @@ def test_workflow_name_under_assistant_resource_type_is_unresolved():
 
 def test_raw_platform_id_is_sent_as_is():
     raw_id = "6f1c2f0e-8f55-4c53-9a53-0b2f4a0f7a11"
-    client = FakeClient()
+    workflows = FakeWorkflows(by_id={raw_id: SimpleNamespace(id=raw_id, name="x")})
+    client = FakeClient(workflows=workflows)
     report = BulkCreator(client).create_all([_webhook(raw_id)], TARGET)
     assert report.failed is None
     assert _sent_values(client)["resource_id"] == raw_id
+
+
+def test_raw_platform_id_of_a_missing_resource_stops_before_any_write():
+    raw_id = "6f1c2f0e-8f55-4c53-9a53-0b2f4a0f7a11"
+    client = FakeClient(workflows=FakeWorkflows(by_id={}))
+    with pytest.raises(UnresolvedReferenceError) as exc:
+        BulkCreator(client).create_all([_webhook(raw_id)], TARGET)
+    assert raw_id in str(exc.value)
+    assert _writes(client) == []
+
+
+def test_applied_integration_exports_back_to_the_same_entries():
+    from codemie_iac.export import export_document
+
+    from .fakes import FakeExport, FakeIntegrations
+
+    authored = [
+        {"key": "resource_type", "value": "workflow"},
+        {"key": "resource_id", "value": "wf"},
+    ]
+    client = FakeClient()
+    BulkCreator(client).create_all([_webhook(), _inline_workflow()], TARGET)
+    sent = _sent_values(client)
+    raw = {
+        "version": "v1",
+        "meta": {"kind": "integration", "name": "hook"},
+        "spec": {
+            "alias": "hook",
+            "project_name": TARGET,
+            "credential_type": "Webhook",
+            "setting_type": "project",
+            "credential_values": [
+                {"key": k, "ref": f"env:HOOK_{k.upper()}"} for k in sent
+            ],
+        },
+    }
+    live = SimpleNamespace(
+        credential_values=[SimpleNamespace(key=k, value=v) for k, v in sent.items()]
+    )
+    wf = SimpleNamespace(id=sent["resource_id"], name="wf", project=TARGET)
+    exporter = FakeClient(
+        export=FakeExport({("integration", "i1"): raw}),
+        integrations=FakeIntegrations(get=live),
+        workflows=FakeWorkflows(by_id={wf.id: wf}, items=[wf]),
+    )
+    document = export_document(exporter, "integration", "i1")
+    exported = [
+        e.model_dump(exclude_none=True) for e in document.spec.credential_values
+    ]
+    assert exported == authored

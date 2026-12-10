@@ -299,6 +299,15 @@ class NameLookup:
         entity_id = getattr(live, "id", None)
         return Reference(entity_id, live) if entity_id else None
 
+    def id_exists(self, kind: DocumentKind, entity_id: str) -> bool:
+        """False only when the platform answers "not found" for ``entity_id``.
+
+        True when there is no client, or the kind has no get-by-id lookup.
+        """
+        if self._client is None or kind not in NAME_FOR_ID:
+            return True
+        return name_for_id(self._client, kind, entity_id) is not None
+
     def require(
         self, kind: DocumentKind, name: str, referrer: str | None = None
     ) -> None:

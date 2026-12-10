@@ -86,12 +86,11 @@ def _resource_kind(spec: dict[str, Any]) -> DocumentKind | None:
     return None
 
 
-def _lookup_name(
-    client: Any, spec: dict[str, Any], key: str, kind: DocumentKind, entity_id: Any
-) -> str | None:
-    """The name for ``entity_id``; ``None`` only for "not found"."""
+def _guarded(
+    spec: dict[str, Any], key: str, kind: DocumentKind, call: Callable[[], Any]
+) -> Any:
     try:
-        return name_for_id(client, kind, str(entity_id))
+        return call()
     except PLATFORM_ERRORS as exc:
         raise PlatformRejectionError(
             "export_lookup_failed", kind.value, _label(spec, key), exc
@@ -105,6 +104,48 @@ def _lookup_name(
         ) from None
 
 
+def _only_named(
+    client: Any,
+    spec: dict[str, Any],
+    key: str,
+    kind: DocumentKind,
+    name: str,
+    entity_id: Any,
+) -> bool:
+    """True when ``entity_id`` is the one ``kind`` called ``name`` in the
+    integration's project, so apply binds the same entity from the name."""
+    project = spec.get("project_name")
+    if not project:
+        return False
+    matches = _guarded(
+        spec, key, kind, lambda: LIVE_FINDERS[kind](client, project, name)
+    )
+    return len(matches) == 1 and str(matches[0].id) == str(entity_id)
+
+
+def _exported_item(
+    client: Any,
+    spec: dict[str, Any],
+    key: str,
+    kind: DocumentKind,
+    entity_id: Any,
+    warnings: list[str],
+) -> str:
+    """The name apply can bind back to ``entity_id``, else its id with a warning."""
+    label = f"{_label(spec, key)}: {kind.value} id {entity_id}"
+    name = _guarded(spec, key, kind, lambda: name_for_id(client, kind, str(entity_id)))
+    if name is None:
+        warnings.append(f"{label} was not found on the platform; exported its id")
+        return str(entity_id)
+    if _only_named(client, spec, key, kind, name, entity_id):
+        return name
+    warnings.append(
+        f"{label} is not the only {kind.value} named {name!r} in the "
+        "integration's project; exported its id"
+    )
+    return str(entity_id)
+
+
 def _resource_entry(
     client: Any, spec: dict[str, Any], entry: dict[str, Any], warnings: list[str]
 ) -> dict[str, Any]:
@@ -114,13 +155,7 @@ def _resource_entry(
     ids = value if isinstance(value, list) else [value]
     if kind is None or not ids or any(i in (None, "") for i in ids):
         return _pointer(spec, key, entry)
-    names = [_lookup_name(client, spec, key, kind, i) for i in ids]
-    if None in names:
-        warnings.append(
-            f"{_label(spec, key)}: a named resource was not found on the "
-            "platform; exported its id"
-        )
-    exported = [n if n is not None else str(i) for n, i in zip(names, ids)]
+    exported = [_exported_item(client, spec, key, kind, i, warnings) for i in ids]
     return {"key": key, "value": exported if isinstance(value, list) else exported[0]}
 
 

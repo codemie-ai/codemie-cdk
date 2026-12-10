@@ -167,8 +167,14 @@ integration, `export` therefore also reads the integration (the same read as
 written as a `value`, and a resource id as the resource's name. A secret or
 unknown key, a masked value and a URL with embedded credentials stay env
 pointers, as the platform wrote them. A resource that no longer exists is
-exported as its raw id, with a warning. If the read fails, every entry stays a
-pointer and export warns.
+exported as its raw id, with a warning that names the kind and id. A name is
+written only when that resource is the only one of its kind with that name in the
+integration's project, so `apply` binds the same entity back; otherwise export
+keeps the id and warns. Entries come in the platform's order (sorted by key). If
+the read fails, every entry stays a pointer and export warns.
+
+`apply` checks that an id given in place of a name exists on the platform and
+stops before any write if it does not.
 
 The JSON Schema (`document_json_schema()`) is generated from the models, so it
 lists the two entry forms (`PointerEntry`, `ValueEntry`).

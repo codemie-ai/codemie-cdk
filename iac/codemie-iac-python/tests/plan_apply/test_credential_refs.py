@@ -35,6 +35,7 @@ from codemie_iac.specs.assistant import (
 )
 from .fakes import (
     FakeAssistants,
+    FakeIntegrations,
     FakeClient,
     FakeWorkflows,
 )
@@ -251,3 +252,27 @@ def test_pointer_entry_is_not_compared_and_leaks_nothing():
     found = _entry_findings(doc, live, env={"HOOK_TOKEN": SECRET})
     assert [(type(f), f.field) for f in found] == [(CannotCompare, "credential_values")]
     assert SECRET not in repr(found)
+
+
+def _update_client(live_id):
+    live = _live_hook({"resource_type": "workflow", "resource_id": live_id})
+    items = [SimpleNamespace(id="wf-1", name="wf", project=TARGET)]
+    return FakeClient(
+        workflows=FakeWorkflows(items=items), integrations=FakeIntegrations(get=live)
+    )
+
+
+def test_update_sends_the_new_resource_id_when_it_changed():
+    client = _update_client("wf-0")
+    result = _planner(client).apply(_webhook_doc(_RESOURCE), "int-1", TARGET)
+    assert result.changed is True
+    (call,) = client.integrations.calls_to("update")
+    sent = {v.key: v.value for v in call.args[1].credential_values}
+    assert sent["resource_id"] == "wf-1"
+
+
+def test_update_sends_no_write_when_the_resource_id_is_the_same():
+    client = _update_client("wf-1")
+    result = _planner(client).apply(_webhook_doc(_RESOURCE), "int-1", TARGET)
+    assert result.changed is False
+    assert client.integrations.calls_to("update") == []

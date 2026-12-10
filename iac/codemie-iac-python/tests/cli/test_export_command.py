@@ -30,6 +30,7 @@ from tests.plan_apply.fakes import (
     FakeAssistants,
     FakeCategories,
     FakeClient,
+    FakeDatasources,
     FakeExport,
     FakeWorkflows,
 )
@@ -183,6 +184,7 @@ def _raw_integration(credential_type, entries, alias="hook"):
         "meta": {"kind": "integration", "name": alias},
         "spec": {
             "alias": alias,
+            "project_name": "p",
             "credential_type": credential_type,
             "credential_values": entries,
         },
@@ -205,7 +207,8 @@ def _entries(text):
 
 
 def _workflows(**by_id):
-    return FakeWorkflows(by_id=by_id)
+    items = [v for v in by_id.values() if not isinstance(v, Exception)]
+    return FakeWorkflows(by_id=by_id, items=items)
 
 
 def test_webhook_plain_and_resource_entries_round_trip():
@@ -219,7 +222,10 @@ def test_webhook_plain_and_resource_entries_round_trip():
         ],
     )
     status, text, err = _export_integration(
-        raw, workflows=_workflows(**{"wf-9": SimpleNamespace(id="wf-9", name="flow")})
+        raw,
+        workflows=_workflows(
+            **{"wf-9": SimpleNamespace(id="wf-9", name="flow", project="p")}
+        ),
     )
     assert status == ExitStatus.SUCCESS, err
     assert _entries(text) == [
@@ -234,12 +240,11 @@ def test_ms_teams_list_of_assistants_by_name():
     raw = _raw_integration(
         "MSTeams", [{"key": "assistant_ids", "value": ["a-1", "a-2"]}], alias="teams"
     )
-    assistants = FakeAssistants(
-        by_id={
-            "a-1": SimpleNamespace(id="a-1", name="one"),
-            "a-2": SimpleNamespace(id="a-2", name="two"),
-        }
-    )
+    found = [
+        SimpleNamespace(id="a-1", name="one", project="p"),
+        SimpleNamespace(id="a-2", name="two", project="p"),
+    ]
+    assistants = FakeAssistants(by_id={a.id: a for a in found}, items=found)
     status, text, _ = _export_integration(raw, assistants=assistants)
     assert status == ExitStatus.SUCCESS
     assert _entries(text) == [{"key": "assistant_ids", "value": ["one", "two"]}]
@@ -266,19 +271,66 @@ def test_secret_unknown_and_masked_keys_become_pointers_in_order():
     assert "clear-" not in text
 
 
-def test_deleted_resource_keeps_its_id_and_warns():
+_UUID = "6f1c2f0e-8f55-4c53-9a53-0b2f4a0f7a11"
+
+
+def test_deleted_resource_keeps_its_id_and_warns_with_id_and_kind():
     raw = _raw_integration(
         "Scheduler",
         [
             {"key": "resource_type", "value": "assistant"},
-            {"key": "resource_id", "value": "gone"},
+            {"key": "resource_id", "value": _UUID},
         ],
         alias="sched",
     )
     status, text, err = _export_integration(raw, assistants=FakeAssistants(by_id={}))
     assert status == ExitStatus.SUCCESS
-    assert _entries(text)[1] == {"key": "resource_id", "value": "gone"}
-    assert "warning" in err and "resource_id" in err and "sched" in err
+    assert _entries(text)[1] == {"key": "resource_id", "value": _UUID}
+    assert "warning" in err and "sched" in err
+    assert f"assistant id {_UUID}" in err
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        [SimpleNamespace(id="wf-9", name="flow", project="other")],
+        [
+            SimpleNamespace(id="wf-9", name="flow", project="p"),
+            SimpleNamespace(id="wf-2", name="flow", project="p"),
+        ],
+    ],
+    ids=["other-project", "name-not-unique"],
+)
+def test_name_that_apply_could_not_bind_back_is_exported_as_the_id(found):
+    raw = _raw_integration(
+        "Webhook",
+        [
+            {"key": "resource_type", "value": "workflow"},
+            {"key": "resource_id", "value": "wf-9"},
+        ],
+    )
+    workflows = FakeWorkflows(by_id={"wf-9": found[0]}, items=found)
+    status, text, err = _export_integration(raw, workflows=workflows)
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text)[1] == {"key": "resource_id", "value": "wf-9"}
+    assert "not the only workflow named 'flow'" in err
+
+
+def test_scheduler_names_a_datasource_on_export():
+    raw = _raw_integration(
+        "Scheduler",
+        [
+            {"key": "resource_type", "value": "datasource"},
+            {"key": "resource_id", "value": "ds-1"},
+        ],
+        alias="sched",
+    )
+    ds = SimpleNamespace(id="ds-1", name="docs", project_name="p")
+    status, text, err = _export_integration(
+        raw, datasources=FakeDatasources(by_id={"ds-1": ds}, items=[ds])
+    )
+    assert status == ExitStatus.SUCCESS, err
+    assert _entries(text)[1] == {"key": "resource_id", "value": "docs"}
 
 
 def test_non_404_lookup_error_fails_and_names_the_entry():
@@ -375,7 +427,9 @@ def test_pointer_only_export_gets_values_from_the_integration_read():
     status, text, err = _export_integration(
         raw,
         integrations=FakeIntegrations(get=live),
-        workflows=_workflows(**{"wf-9": SimpleNamespace(id="wf-9", name="flow")}),
+        workflows=_workflows(
+            **{"wf-9": SimpleNamespace(id="wf-9", name="flow", project="p")}
+        ),
     )
     assert status == ExitStatus.SUCCESS, err
     assert _entries(text) == [
