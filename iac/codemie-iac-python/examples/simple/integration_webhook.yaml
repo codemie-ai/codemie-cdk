@@ -1,7 +1,7 @@
 # Integration: a webhook that runs a workflow. `resource_id` holds the
 # workflow's name and `resource_type` says it is a workflow; the apply step
 # resolves the name to the platform id (a raw id is accepted too).
-# `is_enabled` is a harmless plain value. The secret header value stays an
+# `webhook_id` must be unique per integration. `is_enabled` is a harmless plain value. The secret header value stays an
 # `env:` reference: a secret or unknown key never takes a plain value.
 ---
 version: v1
@@ -13,6 +13,8 @@ spec:
   alias: release-webhook
   credential_type: Webhook
   credential_values:
+    - key: webhook_id
+      value: release-webhook
     - key: is_enabled
       value: true
     - key: resource_type

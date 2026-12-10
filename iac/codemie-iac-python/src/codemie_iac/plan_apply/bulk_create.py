@@ -317,6 +317,13 @@ def _entry_value(entry: Any, ctx: ResolveContext, document: Document) -> Any:
         return entry.value
     kind, names = target
     ids = ctx.value_ids(DocumentKind(kind), names, document)
+    if len(set(ids)) != len(ids):
+        raise ApplyError(
+            "duplicate_resource",
+            document.meta.kind.value,
+            document.meta.name,
+            f"{entry.key}: two names resolve to the same {kind}",
+        )
     return ids if isinstance(entry.value, list) else ids[0]
 
 

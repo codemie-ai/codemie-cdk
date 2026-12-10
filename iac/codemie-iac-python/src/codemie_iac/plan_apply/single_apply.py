@@ -71,7 +71,7 @@ from pydantic import (
 )
 
 from ..credentials import CredentialRef, is_mask
-from ..integration_keys import is_masked
+from ..integration_keys import is_hidden
 from ..specs.integration import ValueEntry
 from ..envelope import Document, DocumentKind
 from .credentials import (
@@ -93,7 +93,6 @@ from .errors import (
     ContractFindings,
     DeclinedCreateError,
     PlatformRejectionError,
-    UnresolvedReferenceError,
 )
 from .existing import existing_category
 from .field_policy import FieldPolicy, policy_for
@@ -331,6 +330,12 @@ def _entry_difference(key: str, document_value: Any, live_value: Any) -> Differe
     )
 
 
+def _entry_difference_all(live_count: int) -> Difference:
+    return Difference(
+        field=_ENTRIES, document_value="no entries", live_value=f"{live_count} entries"
+    )
+
+
 def _same_ids(document_value: Any, live_value: Any) -> bool:
     if isinstance(document_value, list):
         return isinstance(live_value, list) and sorted(map(str, document_value)) == (
@@ -344,18 +349,17 @@ def _resource_finding(
 ) -> Difference | CannotCompare | None:
     if ctx is None:
         return _entry_not_compared(entry.key, "references not resolved; cannot compare")
-    try:
-        wanted = _entry_value(entry, ctx, document)
-    except UnresolvedReferenceError:
-        return _entry_not_compared(entry.key, "resource not found; cannot compare")
+    wanted = _entry_value(entry, ctx, document)  # a missing name stops the plan
+    if is_hidden(live_value):
+        return _entry_not_compared(entry.key, "live value is hidden")
     if _same_ids(wanted, live_value):
         return None
     return _entry_difference(entry.key, wanted, live_value)
 
 
 def _plain_finding(entry: Any, live_value: Any) -> Difference | CannotCompare | None:
-    if is_masked(live_value):
-        return _entry_not_compared(entry.key, "live value is masked")
+    if is_hidden(live_value):
+        return _entry_not_compared(entry.key, "live value is hidden")
     if entry.value == live_value and type(entry.value) is type(live_value):
         return None
     return _entry_difference(entry.key, entry.value, live_value)
@@ -381,6 +385,11 @@ def _entry_findings(
     """Plain and resource entries of an integration, compared one key at a time."""
     entries = getattr(document.spec, _ENTRIES, None)
     live_entries = live_view.get(_ENTRIES)
+    if entries == [] and live_entries:
+        # An authored empty list clears the entries; show the count, no value.
+        return [
+            _entry_difference_all(len(live_entries)),
+        ]
     if not entries or live_entries is None:
         return []
     live_values = {

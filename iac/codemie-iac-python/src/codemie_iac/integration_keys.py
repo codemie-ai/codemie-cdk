@@ -39,12 +39,19 @@ def is_masked(value: Any) -> bool:
     return isinstance(value, str) and value != "" and set(value) == {"*"}
 
 
-_URL_USERINFO = re.compile(r"://[^/@\s]+:[^/@\s]+@")
+_URL_USERINFO = re.compile(r"://[^/@\s]+@")
 
 
 def has_url_userinfo(value: Any) -> bool:
-    """True for text holding a URL with embedded ``user:password@`` credentials."""
+    """True for text, or a list of text, holding a URL with ``user[:password]@``."""
+    if isinstance(value, list):
+        return any(has_url_userinfo(item) for item in value)
     return isinstance(value, str) and _URL_USERINFO.search(value) is not None
+
+
+def is_hidden(value: Any) -> bool:
+    """True for a live value that must never be shown: masked or a URL with userinfo."""
+    return is_masked(value) or has_url_userinfo(value)
 
 
 def classify(credential_type: CredentialTypes, key: str, value: Any) -> EntryKind:

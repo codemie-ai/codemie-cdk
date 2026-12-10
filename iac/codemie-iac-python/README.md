@@ -161,8 +161,14 @@ Rules:
 - An entry with two forms, or none, is rejected. Error messages name the
   integration and key, never the value.
 
-Export writes the name. A resource that no longer exists is exported as its raw
-id, with a warning.
+The platform's export endpoint answers with an env pointer for every key. For an
+integration, `export` therefore also reads the integration (the same read as
+`integrations.get`) and takes each key's value from it. A harmless value is
+written as a `value`, and a resource id as the resource's name. A secret or
+unknown key, a masked value and a URL with embedded credentials stay env
+pointers, as the platform wrote them. A resource that no longer exists is
+exported as its raw id, with a warning. If the read fails, every entry stays a
+pointer and export warns.
 
 The JSON Schema (`document_json_schema()`) is generated from the models, so it
 lists the two entry forms (`PointerEntry`, `ValueEntry`).

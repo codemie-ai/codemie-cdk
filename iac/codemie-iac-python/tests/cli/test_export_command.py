@@ -17,6 +17,7 @@ import io
 import requests
 import yaml
 
+import pytest
 from codemie_iac.cli.commands.export import export_command
 from codemie_iac.cli.exit_status import ExitStatus
 from codemie_iac.cli.main import main
@@ -25,6 +26,7 @@ from codemie_iac.serializer import to_yaml
 from types import SimpleNamespace
 
 from tests.plan_apply.fakes import (
+    FakeIntegrations,
     FakeAssistants,
     FakeCategories,
     FakeClient,
@@ -311,6 +313,18 @@ def test_url_with_userinfo_is_exported_as_a_pointer():
     assert "clear-pw" not in text
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["https://clear-token@host.example.com", ["https://u:clear-pw@host.example.com"]],
+)
+def test_url_userinfo_without_password_or_in_a_list_is_a_pointer(value):
+    raw = _raw_integration("Webhook", [{"key": "webhook_id", "value": value}])
+    status, text, _ = _export_integration(raw)
+    assert status == ExitStatus.SUCCESS
+    assert "clear-" not in text
+    assert _entries(text)[0].get("ref")
+
+
 def test_list_plain_value_keeps_its_kind_on_export():
     raw = _raw_integration("Webhook", [{"key": "webhook_id", "value": ["a", "b"]}])
     status, text, _ = _export_integration(raw)
@@ -323,3 +337,75 @@ def test_empty_assistant_id_list_is_exported_as_a_pointer():
     status, text, _ = _export_integration(raw)
     assert status == ExitStatus.SUCCESS
     assert _entries(text) == [{"key": "assistant_ids", "ref": "env:HOOK_ASSISTANT_IDS"}]
+
+
+def _pointer_only(credential_type, keys, alias="hook"):
+    """What the platform's export answers: a pointer per key, never a value."""
+    return _raw_integration(
+        credential_type,
+        [{"key": k, "ref": f"env:{alias.upper()}_{k.upper()}"} for k in keys],
+        alias=alias,
+    )
+
+
+def _live(**values):
+    return SimpleNamespace(
+        credential_values=[SimpleNamespace(key=k, value=v) for k, v in values.items()]
+    )
+
+
+def test_pointer_only_export_gets_values_from_the_integration_read():
+    raw = _pointer_only(
+        "Webhook",
+        [
+            "is_enabled",
+            "resource_id",
+            "resource_type",
+            "secure_header_value",
+            "mystery",
+        ],
+    )
+    live = _live(
+        is_enabled=True,
+        resource_type="workflow",
+        resource_id="wf-9",
+        secure_header_value="*" * 10,
+        mystery="clear-mystery",
+    )
+    status, text, err = _export_integration(
+        raw,
+        integrations=FakeIntegrations(get=live),
+        workflows=_workflows(**{"wf-9": SimpleNamespace(id="wf-9", name="flow")}),
+    )
+    assert status == ExitStatus.SUCCESS, err
+    assert _entries(text) == [
+        {"key": "is_enabled", "value": True},
+        {"key": "resource_id", "value": "flow"},
+        {"key": "resource_type", "value": "workflow"},
+        {"key": "secure_header_value", "ref": "env:HOOK_SECURE_HEADER_VALUE"},
+        {"key": "mystery", "ref": "env:HOOK_MYSTERY"},
+    ]
+    assert "clear-mystery" not in text
+
+
+def test_unmasked_webhook_secret_stays_a_pointer_on_pointer_only_export():
+    raw = _pointer_only("Webhook", ["gitlab_webhook_token"])
+    live = _live(gitlab_webhook_token="clear-token-123")
+    status, text, _ = _export_integration(raw, integrations=FakeIntegrations(get=live))
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [
+        {"key": "gitlab_webhook_token", "ref": "env:HOOK_GITLAB_WEBHOOK_TOKEN"}
+    ]
+    assert "clear-token-123" not in text
+
+
+def test_failed_integration_read_keeps_the_pointers_and_warns():
+    raw = _pointer_only("Webhook", ["is_enabled"])
+    live = requests.ConnectionError("down with clear-secret-9")
+    status, text, err = _export_integration(
+        raw, integrations=FakeIntegrations(get=live)
+    )
+    assert status == ExitStatus.SUCCESS
+    assert _entries(text) == [{"key": "is_enabled", "ref": "env:HOOK_IS_ENABLED"}]
+    assert "live values unavailable" in err
+    assert "clear-secret-9" not in err + text

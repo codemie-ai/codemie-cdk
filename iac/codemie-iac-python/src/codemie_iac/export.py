@@ -17,7 +17,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from codemie_sdk.models.integration import CredentialTypes
+from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 
 from .credentials import CredentialRef
 from .envelope import Document, DocumentKind
@@ -61,7 +61,12 @@ def _label(spec: dict[str, Any], key: str) -> str:
     return f"integration {spec.get('alias')!r} entry {key!r}"
 
 
-def _pointer(spec: dict[str, Any], key: str) -> dict[str, Any]:
+def _pointer(
+    spec: dict[str, Any], key: str, entry: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The env pointer for ``key``: the platform's own ``ref`` when the entry has one."""
+    if entry is not None and entry.get("ref"):
+        return {"key": key, "ref": entry["ref"]}
     ref = CredentialRef.from_entity(spec.get("alias") or "integration", key)
     return {"key": key, "ref": ref.root}
 
@@ -108,7 +113,7 @@ def _resource_entry(
     value = entry["value"]
     ids = value if isinstance(value, list) else [value]
     if kind is None or not ids or any(i in (None, "") for i in ids):
-        return _pointer(spec, key)
+        return _pointer(spec, key, entry)
     names = [_lookup_name(client, spec, key, kind, i) for i in ids]
     if None in names:
         warnings.append(
@@ -136,17 +141,51 @@ def _integration_entry(
         return {"key": entry["key"], "value": entry["value"]}
     if kind == "resource":
         return _resource_entry(client, spec, entry, warnings)
-    return _pointer(spec, entry["key"])
+    return _pointer(spec, entry["key"], entry)
+
+
+def _live_values(
+    client: Any, spec: dict[str, Any], entity_id: str, warnings: list[str]
+) -> dict[str, Any]:
+    """Key -> value of the live integration; empty when it cannot be read.
+
+    The export endpoint answers with env pointers only, so the values come
+    from an ordinary integration read. The caller classifies each one.
+    """
+    try:
+        setting_type = IntegrationType(spec.get("setting_type") or "user")
+        live = client.integrations.get(entity_id, setting_type)
+    except Exception as exc:  # noqa: BLE001 - reported, pointers are kept
+        warnings.append(
+            f"integration {spec.get('alias')!r}: live values unavailable "
+            f"({type(exc).__name__}); exported env pointers"
+        )
+        return {}
+    return {c.key: c.value for c in getattr(live, "credential_values", None) or []}
+
+
+def _with_live_values(
+    entries: list[dict[str, Any]], live: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Give each pointer entry the live value of its key, keeping its ``ref``."""
+    return [
+        {**e, "value": live[e["key"]]}
+        if "value" not in e and e.get("key") in live
+        else e
+        for e in entries
+    ]
 
 
 def _rewrite_integration(
-    client: Any, raw: dict[str, Any], warnings: list[str]
+    client: Any, raw: dict[str, Any], warnings: list[str], entity_id: str
 ) -> dict[str, Any]:
     """Plain values, resource names and env pointers for the platform's
     entries, in the platform's order."""
     spec = raw.get("spec")
     if not isinstance(spec, dict) or "credential_type" not in spec:
         return raw
+    live = _live_values(client, spec, entity_id, warnings)
+    spec = {**spec, "credential_values": _with_live_values(_entries(spec), live)}
     entries = [_integration_entry(client, spec, e, warnings) for e in _entries(spec)]
     return {**raw, "spec": {**spec, "credential_values": entries}}
 
@@ -157,7 +196,7 @@ def _entries(spec: dict[str, Any]) -> list[dict[str, Any]]:
 
 #: kind -> post-step over the raw exported document; other kinds pass through.
 _POST_STEPS: dict[
-    DocumentKind, Callable[[Any, dict[str, Any], list[str]], dict[str, Any]]
+    DocumentKind, Callable[[Any, dict[str, Any], list[str], str], dict[str, Any]]
 ] = {DocumentKind.INTEGRATION: _rewrite_integration}
 
 
@@ -178,7 +217,7 @@ def export_document(
     raw = client.export.export(kind.value, entity_id)
     post = _POST_STEPS.get(kind)
     if post is not None:
-        raw = post(client, raw, warnings if warnings is not None else [])
+        raw = post(client, raw, warnings if warnings is not None else [], entity_id)
     return Document.model_validate(_without_non_portable_fields(kind, raw))
 
 

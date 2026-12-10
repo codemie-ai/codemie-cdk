@@ -112,3 +112,10 @@ def test_every_example_integration_loads():
     assert len(files) >= 4
     for path in files:
         from_yaml(path.read_text(encoding="utf-8"))
+
+
+def test_schema_check_rejects_a_resource_name_without_resource_type():
+    doc = _integration_doc([{"key": "resource_id", "value": "w"}])
+    with pytest.raises(DocumentValidationError) as info:
+        validate_document(doc)
+    assert "resource_type" in str(info.value)

@@ -25,7 +25,7 @@ from codemie_iac.plan_apply.bulk_create import (
     build_resolved,
 )
 from codemie_iac.plan_apply.credentials import EnvCredentialResolver
-from codemie_iac.plan_apply.errors import ApplyError
+from codemie_iac.plan_apply.errors import ApplyError, UnresolvedReferenceError
 from codemie_iac.plan_apply.field_policy import policy_for
 from codemie_iac.plan_apply.ordering import DependencyGraph
 from codemie_iac.plan_apply.single_apply import CannotCompare, Difference, diff
@@ -213,13 +213,29 @@ def test_resource_with_the_same_id_is_the_same():
     assert _entry_findings(doc, live, _wf_client()) == []
 
 
-def test_unresolvable_resource_is_not_compared():
+def test_unresolvable_resource_stops_the_plan():
     doc = _webhook_doc(_RESOURCE)
-    found = _entry_findings(
-        doc, _live_hook({"resource_type": "workflow", "resource_id": "wf-1"})
-    )
+    with pytest.raises(UnresolvedReferenceError):
+        _entry_findings(
+            doc, _live_hook({"resource_type": "workflow", "resource_id": "wf-1"})
+        )
+
+
+@pytest.mark.parametrize(
+    "live", ["https://user:" + SECRET + "@host.example.com", "https://" + SECRET + "@h"]
+)
+def test_live_url_with_userinfo_is_not_compared_and_not_shown(live):
+    doc = _webhook_doc([_PLAIN])
+    found = _entry_findings(doc, _live_hook({"resource_type": live}))
     assert [type(f) for f in found] == [CannotCompare]
-    assert found[0].field == "credential_values.resource_id"
+    assert SECRET not in repr(found)
+
+
+def test_explicit_empty_entry_list_is_a_difference_without_values():
+    doc = _webhook_doc([])
+    found = _entry_findings(doc, _live_hook({"resource_type": SECRET}))
+    assert [(type(f), f.field) for f in found] == [(Difference, "credential_values")]
+    assert SECRET not in repr(found)
 
 
 def test_masked_platform_value_is_not_compared():

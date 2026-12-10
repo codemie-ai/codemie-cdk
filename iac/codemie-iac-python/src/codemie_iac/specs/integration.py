@@ -91,11 +91,14 @@ def _as_dict(entry: Any) -> Any:
 
 
 def _names_ok(key: str, value: Any) -> bool:
-    """``assistant_ids`` is a list of names; any other resource key is one name."""
+    """``assistant_ids`` is a non-empty list of distinct names; others take one name."""
     many = key == "assistant_ids"
     names = value if many else [value]
-    return isinstance(value, list) == many and all(
-        isinstance(n, str) and n for n in names
+    return (
+        isinstance(value, list) == many
+        and bool(names)
+        and all(isinstance(n, str) and n for n in names)
+        and len(set(names)) == len(names)
     )
 
 
@@ -204,7 +207,7 @@ class IntegrationSpec(BaseModel):
         if not valid:
             many = entry.key == "assistant_ids"
             raise ValueError(
-                f"{name}: expected {'a list of names' if many else 'a name'}"
+                f"{name}: expected {'a non-empty list of distinct names' if many else 'a name'}"
             )
 
     @model_validator(mode="after")

@@ -177,3 +177,15 @@ def test_url_with_embedded_credentials_is_rejected_and_hidden():
 def test_list_plain_value_loads():
     spec = _spec(CredentialTypes.WEBHOOK, [{"key": "webhook_id", "value": ["a", "b"]}])
     assert spec.credential_values[0].value == ["a", "b"]
+
+
+@pytest.mark.parametrize("names", [[], ["a", "a"]])
+def test_assistant_ids_need_distinct_names(names):
+    with pytest.raises(ValueError, match="distinct names"):
+        IntegrationSpec.model_validate(
+            {
+                "credential_type": "MSTeams",
+                "alias": "t",
+                "credential_values": [{"key": "assistant_ids", "value": names}],
+            }
+        )
