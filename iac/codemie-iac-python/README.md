@@ -170,8 +170,9 @@ pointers, as the platform wrote them. A resource that no longer exists is
 exported as its raw id, with a warning that names the kind and id. A name is
 written only when that resource is the only one of its kind with that name in the
 integration's project, so `apply` binds the same entity back; otherwise export
-keeps the id and warns. Entries come in the platform's order (sorted by key). If
-the read fails, every entry stays a pointer and export warns.
+keeps the id and warns. Entries come in the order the integration holds them,
+which is the order they were applied in (the export endpoint sorts them by key,
+so a failed read leaves them sorted). If the read fails, every entry stays a pointer and export warns.
 
 `apply` checks that an id given in place of a name exists on the platform and
 stops before any write if it does not.

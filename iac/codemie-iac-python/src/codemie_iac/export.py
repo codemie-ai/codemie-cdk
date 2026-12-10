@@ -222,6 +222,10 @@ def _rewrite_integration(
     live = _live_values(client, spec, entity_id, warnings)
     spec = {**spec, "credential_values": _with_live_values(_entries(spec), live)}
     entries = [_integration_entry(client, spec, e, warnings) for e in _entries(spec)]
+    # The export endpoint sorts keys; the integration read keeps the order the
+    # entries were written in, which is the order of the applied document.
+    rank = {key: i for i, key in enumerate(live)}
+    entries.sort(key=lambda e: rank.get(e["key"], len(rank)))
     return {**raw, "spec": {**spec, "credential_values": entries}}
 
 

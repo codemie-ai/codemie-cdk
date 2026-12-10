@@ -434,8 +434,8 @@ def test_pointer_only_export_gets_values_from_the_integration_read():
     assert status == ExitStatus.SUCCESS, err
     assert _entries(text) == [
         {"key": "is_enabled", "value": True},
-        {"key": "resource_id", "value": "flow"},
         {"key": "resource_type", "value": "workflow"},
+        {"key": "resource_id", "value": "flow"},
         {"key": "secure_header_value", "ref": "env:HOOK_SECURE_HEADER_VALUE"},
         {"key": "mystery", "ref": "env:HOOK_MYSTERY"},
     ]
@@ -463,3 +463,27 @@ def test_failed_integration_read_keeps_the_pointers_and_warns():
     assert _entries(text) == [{"key": "is_enabled", "ref": "env:HOOK_IS_ENABLED"}]
     assert "live values unavailable" in err
     assert "clear-secret-9" not in err + text
+
+
+def test_entries_follow_the_order_of_the_integration_read():
+    keys = ["webhook_id", "gitlab_webhook_token", "resource_type", "is_enabled"]
+    raw = _pointer_only("Webhook", sorted(keys))
+    live = _live(
+        webhook_id="w-1",
+        gitlab_webhook_token="clear-token-123",
+        resource_type="workflow",
+        is_enabled=True,
+    )
+    status, text, _ = _export_integration(raw, integrations=FakeIntegrations(get=live))
+    assert status == ExitStatus.SUCCESS
+    assert [e["key"] for e in _entries(text)] == keys
+
+
+def test_exported_integration_has_no_project_field():
+    raw = _pointer_only("Webhook", ["is_enabled"])
+    raw["spec"]["project_name"] = "p"
+    status, text, _ = _export_integration(
+        raw, integrations=FakeIntegrations(get=_live(is_enabled=True))
+    )
+    assert status == ExitStatus.SUCCESS
+    assert "project_name" not in text

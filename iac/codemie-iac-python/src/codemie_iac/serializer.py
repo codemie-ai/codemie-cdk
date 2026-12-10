@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Mapping
+
 import yaml
-from .envelope import Bundle, Document
+from .envelope import Bundle, Document, DocumentKind
 
 
 class DocumentParseError(ValueError):
@@ -27,7 +29,12 @@ class DocumentParseError(ValueError):
     """
 
 
-def to_yaml(bundle: Bundle) -> str:
+def to_yaml(
+    bundle: Bundle,
+    *,
+    omit_spec_fields: Mapping[DocumentKind, frozenset[str]] | None = None,
+) -> str:
+    """Dump ``bundle``; ``omit_spec_fields`` names spec fields left out per kind."""
     # Not `exclude_none=True`: several fields default to something other than
     # `None` (e.g. WorkflowAssistant.limit_tool_output_tokens=10000,
     # SkillSpec.visibility="project"). Dropping an explicit `None` there would
@@ -35,6 +42,10 @@ def to_yaml(bundle: Bundle) -> str:
     # the documented `from_yaml(to_yaml(b)) == b` round trip and making a
     # second dump of the reloaded bundle differ from the first.
     docs = [doc.model_dump(mode="json") for doc in bundle]
+    for doc in docs:
+        dropped = (omit_spec_fields or {}).get(DocumentKind(doc["meta"]["kind"]), ())
+        for name in dropped:
+            doc["spec"].pop(name, None)
     return yaml.safe_dump_all(
         docs,
         sort_keys=False,

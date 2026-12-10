@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ...envelope import Bundle
-from ...export import export_document, find_entity_id
+from ...export import NON_PORTABLE_FIELDS, export_document, find_entity_id
 from ...serializer import to_yaml
 from ..exit_status import ExitStatus, exit_status_for
 from ..render import render_error
@@ -54,7 +54,7 @@ def export_command(
             entity_id = find_entity_id(client, project, kind, alias or "")
         warnings: list[str] = []
         document = export_document(client, kind, entity_id, warnings)
-        text = to_yaml(Bundle([document]))
+        text = to_yaml(Bundle([document]), omit_spec_fields=NON_PORTABLE_FIELDS)
         if out_path:
             Path(out_path).write_text(text, encoding="utf-8")
         else:
