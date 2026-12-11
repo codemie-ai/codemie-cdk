@@ -99,3 +99,39 @@ def test_roundtrip_preserves_explicit_none_in_embedded_workflow_definition():
     assert (
         restored.root[0].spec.workflow.assistants["a"].limit_tool_output_tokens is None
     )
+
+
+def _integration_doc(name, ctype, entries):
+    spec = {"alias": name, "credential_type": ctype, "credential_values": entries}
+    return Document.model_validate(
+        {"version": "v1", "meta": {"kind": "integration", "name": name}, "spec": spec}
+    )
+
+
+def test_integration_entry_forms_round_trip_with_their_kinds():
+    bundle = Bundle(
+        [
+            _integration_doc(
+                "jira",
+                "Jira",
+                [
+                    {"key": "url", "value": "https://jira.example.com"},
+                    {"key": "is_cloud", "value": True},
+                    {"key": "username", "value": ""},
+                    {"key": "token", "ref": "env:JIRA_TOKEN"},
+                ],
+            ),
+            _integration_doc("sql", "SQL", [{"key": "verify_ssl", "value": False}]),
+            _integration_doc(
+                "teams",
+                "MSTeams",
+                [{"key": "assistant_ids", "value": ["a", "b"]}],
+            ),
+        ]
+    )
+    loaded = from_yaml(to_yaml(bundle))
+    assert loaded == bundle
+    jira, sql, teams = (d.spec.credential_values for d in loaded)
+    assert jira[1].value is True and jira[2].value == ""
+    assert sql[0].value is False
+    assert teams[0].value == ["a", "b"]

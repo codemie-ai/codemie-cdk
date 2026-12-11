@@ -158,3 +158,22 @@ def test_live_workflow_and_datasource_lookups_ignore_other_projects():
     )
     assert len(LIVE_FINDERS[DocumentKind.WORKFLOW](client, TARGET, "w")) == 1
     assert len(LIVE_FINDERS[DocumentKind.DATASOURCE](client, TARGET, "d")) == 1
+
+
+def test_name_for_id_names_found_entity_and_none_for_404_only():
+    import requests
+
+    from codemie_iac.plan_apply.lookup import name_for_id
+
+    from .fakes import FakeAssistants, FakeClient
+
+    found = SimpleNamespace(id="a-1", name="one")
+    client = FakeClient(
+        assistants=FakeAssistants(
+            by_id={"a-1": found, "a-5": requests.HTTPError("500")}
+        )
+    )
+    assert name_for_id(client, DocumentKind.ASSISTANT, "a-1") == "one"
+    assert name_for_id(client, DocumentKind.ASSISTANT, "a-9") is None
+    with pytest.raises(requests.HTTPError):
+        name_for_id(client, DocumentKind.ASSISTANT, "a-5")

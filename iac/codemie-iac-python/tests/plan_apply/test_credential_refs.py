@@ -15,20 +15,27 @@
 
 """Credential references are collected wherever they are revealed."""
 
+from types import SimpleNamespace
+
 import pytest
+from codemie_sdk.models.integration import IntegrationType
 from codemie_iac.envelope import DocumentKind
 from codemie_iac.plan_apply.bulk_create import (
     BulkCreator,
     build_resolved,
 )
 from codemie_iac.plan_apply.credentials import EnvCredentialResolver
-from codemie_iac.plan_apply.errors import ApplyError
+from codemie_iac.plan_apply.errors import ApplyError, UnresolvedReferenceError
+from codemie_iac.plan_apply.field_policy import policy_for
 from codemie_iac.plan_apply.ordering import DependencyGraph
+from codemie_iac.plan_apply.single_apply import CannotCompare, Difference, diff
+from codemie_iac.specs.integration import IntegrationSpec
 from codemie_iac.specs.assistant import (
     MCPServerConfigSpec,
 )
 from .fakes import (
     FakeAssistants,
+    FakeIntegrations,
     FakeClient,
     FakeWorkflows,
 )
@@ -37,6 +44,7 @@ from .helpers import (
     SECRET,
     TARGET,
     _ctx,
+    _doc,
     _integration,
     _live_assistant,
     _mcp_assistant,
@@ -124,3 +132,147 @@ def test_assistant_mcp_integration_alias_is_an_ordering_edge():
     doc = _mcp_assistant(integration_alias="mcp-int")
     bundle = [doc, _integration("mcp-int", alias="mcp-int")]
     assert (DocumentKind.INTEGRATION, "mcp-int") in DependencyGraph(bundle).edges(doc)
+
+
+# --- integration entries are compared per key ------------------------------
+
+
+def _webhook_doc(entries):
+    spec = IntegrationSpec.model_validate(
+        {
+            "project_name": TARGET,
+            "alias": "hook",
+            "credential_type": "Webhook",
+            "credential_values": entries,
+            "setting_type": IntegrationType.PROJECT,
+        }
+    )
+    return _doc(DocumentKind.INTEGRATION, "hook", spec)
+
+
+def _live_hook(values):
+    return {
+        "project_name": TARGET,
+        "alias": "hook",
+        "credential_type": "Webhook",
+        "setting_type": "project",
+        "credential_values": [{"key": k, "value": v} for k, v in values.items()],
+    }
+
+
+def _entry_findings(doc, live, client=None, env=None):
+    ctx = _ctx(env=env, client=client or FakeClient())
+    resolver = EnvCredentialResolver(env or {})
+    return diff(doc, live, policy_for(doc), resolver, ctx)
+
+
+def _wf_client():
+    items = [SimpleNamespace(id="wf-1", name="wf", project=TARGET)]
+    return FakeClient(workflows=FakeWorkflows(items=items))
+
+
+_PLAIN = {"key": "resource_type", "value": "workflow"}
+_RESOURCE = [_PLAIN, {"key": "resource_id", "value": "wf"}]
+
+
+def test_changed_plain_entry_is_a_difference():
+    doc = _webhook_doc([_PLAIN])
+    found = _entry_findings(doc, _live_hook({"resource_type": "assistant"}))
+    assert found == [
+        Difference(
+            field="credential_values.resource_type",
+            document_value="workflow",
+            live_value="assistant",
+        )
+    ]
+
+
+def test_equal_plain_entry_is_the_same():
+    doc = _webhook_doc([_PLAIN])
+    assert _entry_findings(doc, _live_hook({"resource_type": "workflow"})) == []
+
+
+def test_resource_with_a_different_id_is_a_difference():
+    doc = _webhook_doc(_RESOURCE)
+    found = _entry_findings(
+        doc,
+        _live_hook({"resource_type": "workflow", "resource_id": "wf-9"}),
+        _wf_client(),
+    )
+    assert found == [
+        Difference(
+            field="credential_values.resource_id",
+            document_value="wf-1",
+            live_value="wf-9",
+        )
+    ]
+
+
+def test_resource_with_the_same_id_is_the_same():
+    doc = _webhook_doc(_RESOURCE)
+    live = _live_hook({"resource_type": "workflow", "resource_id": "wf-1"})
+    assert _entry_findings(doc, live, _wf_client()) == []
+
+
+def test_unresolvable_resource_stops_the_plan():
+    doc = _webhook_doc(_RESOURCE)
+    with pytest.raises(UnresolvedReferenceError):
+        _entry_findings(
+            doc, _live_hook({"resource_type": "workflow", "resource_id": "wf-1"})
+        )
+
+
+@pytest.mark.parametrize(
+    "live", ["https://user:" + SECRET + "@host.example.com", "https://" + SECRET + "@h"]
+)
+def test_live_url_with_userinfo_is_not_compared_and_not_shown(live):
+    doc = _webhook_doc([_PLAIN])
+    found = _entry_findings(doc, _live_hook({"resource_type": live}))
+    assert [type(f) for f in found] == [CannotCompare]
+    assert SECRET not in repr(found)
+
+
+def test_explicit_empty_entry_list_is_a_difference_without_values():
+    doc = _webhook_doc([])
+    found = _entry_findings(doc, _live_hook({"resource_type": SECRET}))
+    assert [(type(f), f.field) for f in found] == [(Difference, "credential_values")]
+    assert SECRET not in repr(found)
+
+
+def test_masked_platform_value_is_not_compared():
+    doc = _webhook_doc([_PLAIN])
+    found = _entry_findings(doc, _live_hook({"resource_type": "*" * 8}))
+    assert [type(f) for f in found] == [CannotCompare]
+    assert found[0].field == "credential_values.resource_type"
+
+
+def test_pointer_entry_is_not_compared_and_leaks_nothing():
+    doc = _webhook_doc([_PLAIN, {"key": "token", "ref": "env:HOOK_TOKEN"}])
+    live = _live_hook({"resource_type": "workflow", "token": "*" * 8})
+    found = _entry_findings(doc, live, env={"HOOK_TOKEN": SECRET})
+    assert [(type(f), f.field) for f in found] == [(CannotCompare, "credential_values")]
+    assert SECRET not in repr(found)
+
+
+def _update_client(live_id):
+    live = _live_hook({"resource_type": "workflow", "resource_id": live_id})
+    items = [SimpleNamespace(id="wf-1", name="wf", project=TARGET)]
+    return FakeClient(
+        workflows=FakeWorkflows(items=items), integrations=FakeIntegrations(get=live)
+    )
+
+
+def test_update_sends_the_new_resource_id_when_it_changed():
+    client = _update_client("wf-0")
+    result = _planner(client).apply(_webhook_doc(_RESOURCE), "int-1", TARGET)
+    assert result.changed is True
+    (call,) = client.integrations.calls_to("update")
+    sent = {v.key: v.value for v in call.args[1].credential_values}
+    assert sent["resource_id"] == "wf-1"
+
+
+def test_update_sends_no_write_when_the_resource_id_is_the_same():
+    client = _update_client("wf-1")
+    result = _planner(client).apply(_webhook_doc(_RESOURCE), "int-1", TARGET)
+    assert result.changed is False
+    assert client.integrations.calls_to("update") == []

@@ -48,6 +48,7 @@ from pydantic import BaseModel, ConfigDict, model_serializer
 
 from ..credentials import CredentialRef
 from ..envelope import Document, DocumentKind
+from ..specs.integration import PointerEntry
 from .credentials import (
     MCP_REF_FIELDS,
     EnvCredentialResolver,
@@ -163,31 +164,54 @@ class ResolveContext:
         return [self.ref(kind, n).id for n in names]
 
     def value_ids(
-        self, kind: DocumentKind, values: Iterable[str], owner: Document
+        self,
+        kind: DocumentKind,
+        values: Iterable[str],
+        owner: Document,
+        verify_ids: bool = False,
     ) -> list[str]:
         """Platform ids for reference values that may be a name or a raw id.
 
         Per value: a bundle name wins (even if id-shaped), then a live name in
         the target project, then an id-shaped value passes through; anything
         else (or an ambiguous name) is an ``UnresolvedReferenceError``.
+        With ``verify_ids`` an id-shaped value must also exist on the platform.
         """
-        return [self._value_id(kind, v, owner) for v in values]
+        return [self._value_id(kind, v, owner, verify_ids) for v in values]
 
-    def _value_id(self, kind: DocumentKind, value: str, owner: Document) -> str:
+    def _value_id(
+        self, kind: DocumentKind, value: str, owner: Document, verify_ids: bool
+    ) -> str:
         if self.lookup.in_bundle(kind, value) is not None:
             return self.ref(kind, value).id
-        return self._live_or_raw(kind, value, owner)
+        return self._live_or_raw(kind, value, owner, verify_ids)
 
-    def check_value(self, kind: DocumentKind, value: str, owner: Document) -> None:
+    def check_value(
+        self,
+        kind: DocumentKind,
+        value: str,
+        owner: Document,
+        verify_ids: bool = False,
+    ) -> None:
         """Preflight twin of ``value_ids``: raises exactly when it would."""
         if self.lookup.in_bundle(kind, value) is None:
-            self._live_or_raw(kind, value, owner)
+            self._live_or_raw(kind, value, owner, verify_ids)
 
-    def _live_or_raw(self, kind: DocumentKind, value: str, owner: Document) -> str:
+    def _live_or_raw(
+        self, kind: DocumentKind, value: str, owner: Document, verify_ids: bool
+    ) -> str:
         live = self.lookup.find_live(kind, value)
         if live is not None:
             return live.id
         if _is_uuid(value):
+            if verify_ids and not self.lookup.id_exists(kind, value):
+                raise UnresolvedReferenceError(
+                    "unresolved_reference",
+                    kind.value,
+                    value,
+                    f"no {kind.value} with id {value!r} on the platform "
+                    f"(referenced by {_label(owner)})",
+                )
             _LOG.warning(
                 "%s %r is not in the bundle or in project %r; sending it as a "
                 "platform id without checking that it exists (referenced by %s)",
@@ -307,10 +331,29 @@ def _assistant_resolved(document: Document, ctx: ResolveContext) -> dict:
     return resolved
 
 
+def _entry_value(entry: Any, ctx: ResolveContext, document: Document) -> Any:
+    """The value to send for one entry: env secret, plain value or resource id."""
+    if isinstance(entry, PointerEntry):
+        return ctx.credentials.resolve(entry.ref).reveal()
+    target = document.spec.resource_refs().get(entry.key)
+    if target is None:
+        return entry.value
+    kind, names = target
+    ids = ctx.value_ids(DocumentKind(kind), names, document, verify_ids=True)
+    if len(set(ids)) != len(ids):
+        raise ApplyError(
+            "duplicate_resource",
+            document.meta.kind.value,
+            document.meta.name,
+            f"{entry.key}: two names resolve to the same {kind}",
+        )
+    return ids if isinstance(entry.value, list) else ids[0]
+
+
 def _integration_resolved(document: Document, ctx: ResolveContext) -> dict:
     return {
         "credential_values": [
-            {"key": e.key, "value": ctx.credentials.resolve(e.ref).reveal()}
+            {"key": e.key, "value": _entry_value(e, ctx, document)}
             for e in document.spec.credential_values
         ]
     }
@@ -474,7 +517,12 @@ def check_references(documents: list[Document], ctx: ResolveContext) -> None:
         for edge in extractor(document) if extractor else ():
             kind, name = edge
             if edge in values:
-                ctx.check_value(kind, name, document)
+                ctx.check_value(
+                    kind,
+                    name,
+                    document,
+                    verify_ids=document.meta.kind is DocumentKind.INTEGRATION,
+                )
             else:
                 ctx.lookup.require(kind, name, _label(document))
 

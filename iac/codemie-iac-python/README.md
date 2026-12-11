@@ -132,6 +132,55 @@ credential_key)`. That function never reads the real secret value — only the
 identifier and the key — so the same two inputs always produce the same
 reference. See the Integration example below for it in context.
 
+### Integration entry forms
+
+Each entry of `credential_values` sets exactly one of two forms next to its `key`:
+
+| Form | Use for | Example |
+|---|---|---|
+| `ref` (pointer) | A secret: read from an environment variable at apply time | `ref: env:JIRA_PROD_TOKEN` |
+| `value` (plain) | A harmless setting, such as `url` or `is_enabled`, or the name of a platform resource | `value: true` |
+
+Rules:
+
+- A secret key, or a key the package does not know, takes only `ref`. A plain
+  `value` is accepted only for a known harmless key.
+- Some keys hold the id of another resource: `resource_id` of Webhook and
+  Scheduler integrations, and `assistant_ids` of MSTeams. Write the resource's
+  **name** as the `value`. The kind comes from the `resource_type` entry (Webhook
+  and Scheduler: `assistant`, `workflow` or `datasource`; it is required) and is
+  always `assistant` for MSTeams. `assistant_ids` is a list of names, and
+  `resource_id` is one name.
+- Apply sends the platform id. A name is looked up in the bundle first, then in
+  the target project. A raw platform id is also accepted and sent as is, with a
+  warning. A name that is nowhere stops apply before anything is written.
+- The kind is not checked against the name on read: a workflow name under
+  `resource_type: assistant` fails at apply as "no assistant named ...".
+- A value made only of asterisks is the platform's mask for a hidden secret. It
+  is exported as a `ref` and cannot be written as a `value`.
+- An entry with two forms, or none, is rejected. Error messages name the
+  integration and key, never the value.
+
+The platform's export endpoint answers with an env pointer for every key. For an
+integration, `export` therefore also reads the integration (the same read as
+`integrations.get`) and takes each key's value from it. A harmless value is
+written as a `value`, and a resource id as the resource's name. A secret or
+unknown key, a masked value and a URL with embedded credentials stay env
+pointers, as the platform wrote them. A resource that no longer exists is
+exported as its raw id, with a warning that names the kind and id. A name is
+written only when that resource is the only one of its kind with that name in the
+integration's project, so `apply` binds the same entity back; otherwise export
+keeps the id and warns. Entries come in the order the integration holds them,
+which is the order they were applied in (the export endpoint sorts them by key,
+so a failed read leaves them sorted). If the read fails, every entry stays a pointer and export warns.
+
+`apply` checks that an id given in place of a name exists on the platform and
+stops before any write if it does not.
+
+The JSON Schema (`document_json_schema()`) is generated from the models, so it
+lists the two entry forms (`PointerEntry`, `ValueEntry`).
+See `examples/simple/integration_webhook.yaml` for a webhook that names a workflow.
+
 ### Finding things by name inside a bundle
 
 ```python
@@ -228,6 +277,10 @@ doc = Document(
 )
 print(to_yaml(Bundle([doc])))
 ```
+
+`from_entity` keeps every entry as a `ref` pointer, so a round trip never reads
+or writes a plain value; change a harmless entry to `value` by hand (see
+"Integration entry forms").
 
 **A credential `key` must be the platform's own setting name.** The package
 does not check keys: an unknown key is stored as written, and the platform then

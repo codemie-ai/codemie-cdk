@@ -28,9 +28,16 @@ from typing import Any
 
 from ..envelope import Document, DocumentKind
 from ..resolver import ReferenceResolutionError, ReferenceResolver
-from .errors import ApplyError, UnresolvedReferenceError
+from .errors import PLATFORM_ERRORS, ApplyError, UnresolvedReferenceError
 
-__all__ = ["LIVE_FINDERS", "EntityKey", "NameLookup", "Reference"]
+__all__ = [
+    "LIVE_FINDERS",
+    "NAME_FOR_ID",
+    "EntityKey",
+    "NameLookup",
+    "Reference",
+    "name_for_id",
+]
 
 EntityKey = tuple[DocumentKind, str]
 
@@ -162,6 +169,40 @@ LIVE_FINDERS: dict[DocumentKind, Callable[[Any, str, str], list[Any]]] = {
 }
 
 
+def _is_not_found(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status is None:
+        status = getattr(exc, "status_code", None)
+    return isinstance(exc, PLATFORM_ERRORS) and status == 404
+
+
+#: kind -> getter(client, entity_id) -> the live object, for the kinds an
+#: integration entry can name.
+_GET_BY_ID: dict[DocumentKind, Callable[[Any, str], Any]] = {
+    DocumentKind.ASSISTANT: lambda c, i: c.assistants.get(i),
+    DocumentKind.WORKFLOW: lambda c, i: c.workflows.get(i),
+    DocumentKind.DATASOURCE: lambda c, i: c.datasources.get(i),
+}
+
+#: The kinds ``name_for_id`` can resolve.
+NAME_FOR_ID: frozenset[DocumentKind] = frozenset(_GET_BY_ID)
+
+
+def name_for_id(client: Any, kind: DocumentKind, entity_id: str) -> str | None:
+    """The name of the ``kind`` entity with platform id ``entity_id``.
+
+    ``None`` when the platform answers "not found" (HTTP 404). Any other error
+    is raised unchanged. ``kind`` must be in ``NAME_FOR_ID``.
+    """
+    try:
+        return str(_GET_BY_ID[kind](client, entity_id).name)
+    except PLATFORM_ERRORS as exc:
+        if _is_not_found(exc):
+            return None
+        raise
+
+
 def _integration_alias(document: Document) -> str | None:
     return document.spec.alias
 
@@ -257,6 +298,15 @@ class NameLookup:
         live = self._cached_live(kind, name)
         entity_id = getattr(live, "id", None)
         return Reference(entity_id, live) if entity_id else None
+
+    def id_exists(self, kind: DocumentKind, entity_id: str) -> bool:
+        """False only when the platform answers "not found" for ``entity_id``.
+
+        True when there is no client, or the kind has no get-by-id lookup.
+        """
+        if self._client is None or kind not in NAME_FOR_ID:
+            return True
+        return name_for_id(self._client, kind, entity_id) is not None
 
     def require(
         self, kind: DocumentKind, name: str, referrer: str | None = None

@@ -71,6 +71,8 @@ from pydantic import (
 )
 
 from ..credentials import CredentialRef, is_mask
+from ..integration_keys import is_hidden
+from ..specs.integration import ValueEntry
 from ..envelope import Document, DocumentKind
 from .credentials import (
     MCP_REF_FIELDS,
@@ -80,6 +82,7 @@ from .credentials import (
 )
 from .bulk_create import (
     ResolveContext,
+    _entry_value,
     build_resolved,
     check_credentials,
     check_references,
@@ -295,10 +298,9 @@ def _credential_findings(
     spec = document.spec
     findings: list[CannotCompare] = []
     entries = getattr(spec, "credential_values", None)
-    if entries:
-        findings.append(
-            _credential_finding("credential_values", [e.ref for e in entries], resolver)
-        )
+    pointers = [e.ref for e in entries or [] if hasattr(e, "ref")]
+    if pointers:
+        findings.append(_credential_finding("credential_values", pointers, resolver))
     nested = SimpleNamespace(
         mcp_servers=getattr(spec, "mcp_servers", None),
         workflow=getattr(spec, "workflow", None),
@@ -311,6 +313,90 @@ def _credential_findings(
     if token is not None:
         findings.append(_credential_finding("access_token", [token], resolver))
     return findings + _prompt_variable_finding(spec, resolver)
+
+
+# --- integration entries ---------------------------------------------------
+
+_ENTRIES = "credential_values"
+
+
+def _entry_not_compared(key: str, reason: str) -> CannotCompare:
+    return CannotCompare(field=f"{_ENTRIES}.{key}", reason=reason)
+
+
+def _entry_difference(key: str, document_value: Any, live_value: Any) -> Difference:
+    return Difference(
+        field=f"{_ENTRIES}.{key}", document_value=document_value, live_value=live_value
+    )
+
+
+def _entry_difference_all(live_count: int) -> Difference:
+    return Difference(
+        field=_ENTRIES, document_value="no entries", live_value=f"{live_count} entries"
+    )
+
+
+def _same_ids(document_value: Any, live_value: Any) -> bool:
+    if isinstance(document_value, list):
+        return isinstance(live_value, list) and sorted(map(str, document_value)) == (
+            sorted(map(str, live_value))
+        )
+    return document_value == live_value
+
+
+def _resource_finding(
+    entry: Any, live_value: Any, ctx: ResolveContext | None, document: Document
+) -> Difference | CannotCompare | None:
+    if ctx is None:
+        return _entry_not_compared(entry.key, "references not resolved; cannot compare")
+    wanted = _entry_value(entry, ctx, document)  # a missing name stops the plan
+    if is_hidden(live_value):
+        return _entry_not_compared(entry.key, "live value is hidden")
+    if _same_ids(wanted, live_value):
+        return None
+    return _entry_difference(entry.key, wanted, live_value)
+
+
+def _plain_finding(entry: Any, live_value: Any) -> Difference | CannotCompare | None:
+    if is_hidden(live_value):
+        return _entry_not_compared(entry.key, "live value is hidden")
+    if entry.value == live_value and type(entry.value) is type(live_value):
+        return None
+    return _entry_difference(entry.key, entry.value, live_value)
+
+
+def _entry_finding(
+    entry: Any,
+    live_values: Mapping[str, Any],
+    ctx: ResolveContext | None,
+    document: Document,
+) -> Difference | CannotCompare | None:
+    live_value = live_values.get(entry.key)
+    if not isinstance(entry, ValueEntry):
+        return None  # a pointer is reported once by ``_credential_findings``
+    if entry.key in document.spec.resource_refs():
+        return _resource_finding(entry, live_value, ctx, document)
+    return _plain_finding(entry, live_value)
+
+
+def _entry_findings(
+    document: Document, live_view: Mapping[str, Any], ctx: ResolveContext | None
+) -> list[Difference | CannotCompare]:
+    """Plain and resource entries of an integration, compared one key at a time."""
+    entries = getattr(document.spec, _ENTRIES, None)
+    live_entries = live_view.get(_ENTRIES)
+    if entries == [] and live_entries:
+        # An authored empty list clears the entries; show the count, no value.
+        return [
+            _entry_difference_all(len(live_entries)),
+        ]
+    if not entries or live_entries is None:
+        return []
+    live_values = {
+        e.get("key"): e.get("value") for e in live_entries if isinstance(e, dict)
+    }
+    found = (_entry_finding(e, live_values, ctx, document) for e in entries)
+    return [f for f in found if f is not None]
 
 
 def _datasource_secret_view(spec: Any, settings: Any) -> SimpleNamespace:
@@ -483,6 +569,8 @@ def _reference_findings(
             CannotCompare(field=f, reason="references not resolved; cannot compare")
             for f in sorted(present - credential_fields)
         ]
+    if document.meta.kind is DocumentKind.INTEGRATION:
+        return []  # entries are compared by ``_entry_findings``
     resolved = build_resolved(document, ctx)
     findings: list[Difference | CannotCompare] = []
     for field in sorted(reference_fields & resolved.keys()):
@@ -605,6 +693,7 @@ def diff(
     handled = {f.field for f in findings} - {"prompt_variables"}
     handled |= _reference_fields(document) | policy.deny
     handled.add("settings")  # compared per key below
+    handled.add(_ENTRIES)  # integration entries: compared per key below
     for field, document_value in _document_values(document).items():
         if field in handled or field not in policy.comparable or field not in live_view:
             continue
@@ -615,6 +704,7 @@ def diff(
         finding = compare(field, document_value, live_view[field])
         if finding is not None:
             findings.append(finding)
+    findings.extend(_entry_findings(document, live_view, ctx))
     findings.extend(_settings_findings(document, live_view, resolver))
     findings.extend(_unobservable_findings(document, live_view, policy))
     findings.extend(

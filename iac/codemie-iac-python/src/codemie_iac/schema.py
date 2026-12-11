@@ -15,7 +15,7 @@
 """JSON Schema generation and offline validation for IaC documents."""
 
 import jsonschema
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from .envelope import Document, _SPEC_BY_KIND
 
@@ -104,3 +104,14 @@ def validate_document(data: dict) -> None:
         raise DocumentValidationError(
             _prefix_json_path(first.json_path, "spec"), first.message, errors=formatted
         )
+    if kind == "integration":
+        _check_integration_entries(spec_cls, spec_data)
+
+
+def _check_integration_entries(spec_cls: type, spec_data: dict) -> None:
+    """Run the entry rules the JSON Schema cannot express (no value is printed)."""
+    try:
+        spec_cls.model_validate(spec_data)
+    except ValidationError as exc:
+        messages = [e["msg"] for e in exc.errors(include_url=False)]
+        raise DocumentValidationError("$.spec", messages[0], errors=messages) from None

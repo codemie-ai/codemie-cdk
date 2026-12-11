@@ -1,5 +1,7 @@
-# Integration: stored credentials. Values are `env:NAME` references to
-# environment variables read at apply time, never literal secrets.
+# Integration: stored credentials. A secret is an `env:NAME` reference to an
+# environment variable read at apply time, never a literal. A harmless setting
+# such as `url` may be written as a plain `value`. Each entry sets exactly one
+# of `ref`, `value` or `resource`.
 ---
 version: v1
 meta:
@@ -11,7 +13,7 @@ spec:
   credential_type: Jira
   credential_values:
     - key: url
-      ref: env:JIRA_PROD_URL
+      value: https://jira.example.com
     - key: username
       ref: env:JIRA_PROD_USERNAME
     - key: token

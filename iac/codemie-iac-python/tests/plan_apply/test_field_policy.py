@@ -353,3 +353,7 @@ def test_every_comparable_spec_field_is_present_in_the_live_view(ds_type, live_p
     comparable = FIELD_POLICIES[ds_type].comparable & set(spec_cls.model_fields)
     missing = comparable - _live_view_keys(live_payload) - _OPTIONAL_LIVE
     assert missing == set()
+
+
+def test_workflow_headroom_config_is_server_managed():
+    assert "headroom_config" in FIELD_POLICIES["workflow"].deny

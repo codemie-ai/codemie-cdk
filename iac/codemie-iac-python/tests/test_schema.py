@@ -53,3 +53,69 @@ def test_assistant_schema_lists_disabled_context_tools_as_optional():
     assistant = schema["$defs"]["AssistantSpec"]
     assert "disabled_context_tools" in assistant["properties"]
     assert "disabled_context_tools" not in assistant.get("required", [])
+
+
+def _integration_doc(entries, credential_type="Webhook"):
+    return {
+        "version": "v1",
+        "meta": {"kind": "integration", "name": "x"},
+        "spec": {
+            "alias": "x",
+            "credential_type": credential_type,
+            "credential_values": entries,
+        },
+    }
+
+
+def test_schema_accepts_pointer_value_and_resource_name_entries():
+    validate_document(
+        _integration_doc(
+            [
+                {"key": "secure_header_value", "ref": "env:X_SECURE_HEADER_VALUE"},
+                {"key": "is_enabled", "value": True},
+                {"key": "resource_type", "value": "workflow"},
+                {"key": "resource_id", "value": "w"},
+            ]
+        )
+    )
+
+
+def test_schema_accepts_name_list_for_ms_teams():
+    validate_document(
+        _integration_doc(
+            [{"key": "assistant_ids", "value": ["a"]}],
+            credential_type="MSTeams",
+        )
+    )
+
+
+def test_schema_rejects_entry_with_two_forms():
+    with pytest.raises(DocumentValidationError):
+        validate_document(
+            _integration_doc(
+                [{"key": "is_enabled", "value": True, "ref": "env:X_IS_ENABLED"}]
+            )
+        )
+
+
+def test_every_example_integration_loads():
+    from pathlib import Path
+
+    from codemie_iac import from_yaml
+
+    root = Path(__file__).resolve().parents[1] / "examples"
+    files = [
+        p
+        for p in root.rglob("*.yaml")
+        if "kind: integration" in p.read_text(encoding="utf-8")
+    ]
+    assert len(files) >= 4
+    for path in files:
+        from_yaml(path.read_text(encoding="utf-8"))
+
+
+def test_schema_check_rejects_a_resource_name_without_resource_type():
+    doc = _integration_doc([{"key": "resource_id", "value": "w"}])
+    with pytest.raises(DocumentValidationError) as info:
+        validate_document(doc)
+    assert "resource_type" in str(info.value)
