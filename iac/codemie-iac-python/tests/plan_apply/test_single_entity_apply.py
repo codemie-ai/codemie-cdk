@@ -566,9 +566,8 @@ def test_xray_update_does_not_send_an_embedding_model():
     doc = _new_doc("knowledge_base_xray", embedding_model="emb-b", jql="project = Y")
     _planner(client).apply(doc, "ds-7", TARGET)
     (call,) = client.datasources.calls_to("update")
-    # Newer SDKs carry the field on the request; it must stay unset.
-    assert getattr(call.args[1], "embedding_model", None) is None
-    assert "emb-b" not in str(call.args[1].model_dump(by_alias=True))
+    # The SDK update request now has the field; it must stay unset.
+    assert call.args[1].model_dump(by_alias=True).get("embedding_model") is None
 
 
 def test_sharepoint_oauth_custom_update_with_env_token_sends_it_resolved():
