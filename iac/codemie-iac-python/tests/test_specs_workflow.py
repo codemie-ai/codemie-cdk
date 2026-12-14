@@ -24,7 +24,7 @@ from codemie_sdk.builders.workflow.definition import (
 )
 from codemie_sdk.models.assistant import MCPServerConfig
 from codemie_sdk.models.workflow import WorkflowMode
-from codemie_iac.envelope import Bundle, Document, DocumentMeta
+from codemie_iac.envelope import Bundle, Document, DocumentKind, DocumentMeta
 from codemie_iac.serializer import from_yaml, to_yaml
 from codemie_iac.specs.workflow import WorkflowSpec, declares_save_time_contract
 
@@ -41,6 +41,27 @@ def test_workflow_spec_round_trips_including_icon_url():
     )
     spec = WorkflowSpec(workflow=workflow)
     assert WorkflowSpec.model_validate(spec.model_dump()) == spec
+
+
+def test_workflow_assistant_effort_round_trips_through_yaml():
+    workflow = WorkflowDefinition(
+        name="wf",
+        mode=WorkflowMode.SEQUENTIAL,
+        assistants={"a1": WorkflowAssistant(system_prompt="p", effort="low")},
+    )
+    bundle = Bundle(
+        [
+            Document(
+                version="v1",
+                meta=DocumentMeta(kind=DocumentKind.WORKFLOW, name="wf"),
+                spec=WorkflowSpec.from_entity(workflow),
+            )
+        ]
+    )
+    text = to_yaml(bundle)
+    loaded = yaml.safe_load(text)
+    assert loaded["spec"]["workflow"]["assistants"]["a1"]["effort"] == "low"
+    assert from_yaml(text) == bundle
 
 
 def test_workflow_spec_rejects_unknown_field():
